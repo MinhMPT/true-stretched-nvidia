@@ -178,7 +178,7 @@ class DisplayAndNvidiaTests(unittest.TestCase):
             ok2, msg2 = ctrl.ensure_custom_resolution(r"\\.\DISPLAY1", 1440, 1080, 144, max_safe_hz=144)
             self.assertFalse(ok2)
             self.assertTrue(revert_called)
-            self.assertIn("Đã hủy trial mode", msg2)
+            self.assertIn("Không thể lưu Custom Resolution", msg2)
 
     def test_enumerate_monitors_live_safe(self) -> None:
         monitors = enumerate_monitors()

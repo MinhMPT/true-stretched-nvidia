@@ -211,7 +211,12 @@ class NvidiaController:
         return None
 
     def get_driver_timing(
-        self, disp_id: int, width: int, height: int, refresh_hz: int
+        self,
+        disp_id: int,
+        width: int,
+        height: int,
+        refresh_hz: int,
+        override_type: int = NV_TIMING_OVERRIDE_AUTO,
     ) -> Optional[NV_TIMING]:
         """Query official driver-computed NV_TIMING via NvAPI_DISP_GetTiming."""
         fn = self._get_func(
@@ -221,16 +226,15 @@ class NvidiaController:
         )
         if not fn:
             return None
-        for override_type in (NV_TIMING_OVERRIDE_CVT_RB, NV_TIMING_OVERRIDE_AUTO):
-            inp = NV_TIMING_INPUT()
-            inp.version = _make_version(NV_TIMING_INPUT, 1)
-            inp.width = width
-            inp.height = height
-            inp.rr = float(refresh_hz)
-            inp.type = override_type
-            out = NV_TIMING()
-            if fn(disp_id, ctypes.byref(inp), ctypes.byref(out)) == NVAPI_OK and out.pclk > 0:
-                return out
+        inp = NV_TIMING_INPUT()
+        inp.version = _make_version(NV_TIMING_INPUT, 1)
+        inp.width = width
+        inp.height = height
+        inp.rr = float(refresh_hz)
+        inp.type = override_type
+        out = NV_TIMING()
+        if fn(disp_id, ctypes.byref(inp), ctypes.byref(out)) == NVAPI_OK and out.pclk > 0:
+            return out
         return None
 
     def _revert_custom_display_trial(self, disp_id: int) -> bool:
@@ -297,56 +301,70 @@ class NvidiaController:
         if not try_fn or not save_fn:
             return False, "Driver NVIDIA hiện tại không hỗ trợ API Try/SaveCustomDisplay."
 
-        custom = NV_CUSTOM_DISPLAY()
-        custom.version = _make_version(NV_CUSTOM_DISPLAY, 1)
-        custom.width = width
-        custom.height = height
-        custom.depth = 32
-        custom.colorFormat = 0
-        custom.srcPartition[:] = [0.0, 0.0, 1.0, 1.0]
-        custom.xRatio = 1.0
-        custom.yRatio = 1.0
-        driver_timing = self.get_driver_timing(disp_id, width, height, refresh_hz)
-        custom.timing = driver_timing if driver_timing is not None else _compute_cvt_rb_timing(width, height, refresh_hz)
-        custom.hwModeSetOnly = 0
+        # Build candidate timings: AUTO (native panel timing for GPU scaling) first, then CVT-RB
+        candidate_timings: list[tuple[str, NV_TIMING]] = []
+        t_auto = self.get_driver_timing(disp_id, width, height, refresh_hz, NV_TIMING_OVERRIDE_AUTO)
+        if t_auto is not None:
+            candidate_timings.append(("AUTO", t_auto))
+        t_cvt = self.get_driver_timing(disp_id, width, height, refresh_hz, NV_TIMING_OVERRIDE_CVT_RB)
+        if t_cvt is not None:
+            candidate_timings.append(("CVT-RB(drv)", t_cvt))
+        if not candidate_timings:
+            candidate_timings.append(("CVT-RB(calc)", _compute_cvt_rb_timing(width, height, refresh_hz)))
 
         disp_arr = (ctypes.c_uint32 * 1)(disp_id)
-        rc_try = try_fn(disp_arr, 1, ctypes.byref(custom))
-        if rc_try != NVAPI_OK:
-            t = custom.timing
-            return (
-                False,
-                f"NvAPI_DISP_TryCustomDisplay thất bại: {_nvapi_err(rc_try)} "
-                f"[Timing CVT-RB: {t.HVisible}x{t.VVisible}@{refresh_hz}Hz, "
-                f"HTotal={t.HTotal}, VTotal={t.VTotal}, pclk={t.pclk / 100.0:.2f}MHz].",
-            )
+        last_errors: list[str] = []
 
-        rc_save = -1
-        save_errors = []
-        for out_only, mon_only in ((1, 1), (0, 0), (1, 0)):
-            rc_save = save_fn(disp_arr, 1, out_only, mon_only)
-            if rc_save == NVAPI_OK:
-                break
-            save_errors.append(f"({out_only},{mon_only})={_nvapi_err(rc_save)}")
+        for timing_label, timing_obj in candidate_timings:
+            for depth_val in (0, 32):
+                custom = NV_CUSTOM_DISPLAY()
+                custom.version = _make_version(NV_CUSTOM_DISPLAY, 1)
+                custom.width = width
+                custom.height = height
+                custom.depth = depth_val
+                custom.colorFormat = 0
+                custom.srcPartition[:] = [0.0, 0.0, 1.0, 1.0]
+                custom.xRatio = 1.0
+                custom.yRatio = 1.0
+                custom.timing = timing_obj
+                custom.hwModeSetOnly = 0
 
-        if rc_save != NVAPI_OK:
-            reverted = self._revert_custom_display_trial(disp_id)
-            rev_note = "Đã hủy trial mode." if reverted else "Không hủy được trial mode."
-            return (
-                False,
-                f"Đã thử thành công nhưng NvAPI_DISP_SaveCustomDisplay thất bại [{'; '.join(save_errors)}]. "
-                f"{rev_note} (Kiểm tra DSR/Image Scaling hoặc tạo tay trong NVIDIA Control Panel).",
-            )
+                rc_try = try_fn(disp_arr, 1, ctypes.byref(custom))
+                if rc_try != NVAPI_OK:
+                    last_errors.append(f"{timing_label}/d{depth_val}:Try={_nvapi_err(rc_try)}")
+                    continue
 
-        time.sleep(0.3)
-        ok_test, test_msg = change_display_resolution(device_name, width, height, refresh_hz, test_only=True)
-        if not ok_test and not has_display_mode(device_name, width, height, refresh_hz):
-            return (
-                False,
-                f"Đã lưu qua NVAPI nhưng Windows chưa nhận mode mới ({test_msg}). Hãy kiểm tra trong NVIDIA Control Panel.",
-            )
+                rc_save = -1
+                save_errs = []
+                for out_only, mon_only in ((1, 1), (0, 0), (1, 0)):
+                    rc_save = save_fn(disp_arr, 1, out_only, mon_only)
+                    if rc_save == NVAPI_OK:
+                        break
+                    save_errs.append(f"({out_only},{mon_only})={_nvapi_err(rc_save)}")
 
-        return True, f"Đã tạo và xác minh profile NVIDIA {width}x{height} @ {refresh_hz}Hz (CVT-RB an toàn)."
+                if rc_save == NVAPI_OK:
+                    time.sleep(0.3)
+                    ok_test, test_msg = change_display_resolution(
+                        device_name, width, height, refresh_hz, test_only=True
+                    )
+                    if not ok_test and not has_display_mode(device_name, width, height, refresh_hz):
+                        return (
+                            False,
+                            f"Đã lưu ({timing_label}/d{depth_val}) nhưng Windows chưa nhận mode mới ({test_msg}).",
+                        )
+                    return (
+                        True,
+                        f"Đã tạo và xác minh profile NVIDIA {width}x{height} @ {refresh_hz}Hz ({timing_label}, depth={depth_val}).",
+                    )
+
+                self._revert_custom_display_trial(disp_id)
+                last_errors.append(f"{timing_label}/d{depth_val}:Save=[{'; '.join(save_errs)}]")
+
+        return (
+            False,
+            f"Không thể lưu Custom Resolution {width}x{height}@{refresh_hz}Hz qua NVAPI. "
+            f"Chi tiết: {' | '.join(last_errors[:2])}",
+        )
 
     def set_fullscreen_gpu_scaling(
         self,
