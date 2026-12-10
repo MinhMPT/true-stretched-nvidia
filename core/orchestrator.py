@@ -253,7 +253,6 @@ class TrueStretchedOrchestrator:
                         selected_paths,
                         target_w,
                         target_h,
-                        set_readonly=settings.set_ini_readonly,
                         fullscreen_mode=settings.valorant_fullscreen_mode,
                     )
                     if ok:

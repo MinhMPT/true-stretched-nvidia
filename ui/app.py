@@ -189,7 +189,6 @@ class TrueStretchedApp(tk.Tk):
         self.var_enhance_pointer_precision = tk.StringVar(
             value="Bật" if st.enhance_pointer_precision else "Tắt (Khuyên dùng cho FPS)"
         )
-        self.var_ini_readonly = tk.BooleanVar(value=st.set_ini_readonly)
         self.var_confirm_timeout = tk.BooleanVar(value=st.require_confirm_timeout)
         self.var_confirm_seconds = tk.IntVar(value=st.confirm_timeout_seconds)
         self.var_test_mode = tk.BooleanVar(value=st.test_mode_before_apply)
@@ -744,18 +743,6 @@ class TrueStretchedApp(tk.Tk):
             activebackground=BG_SURFACE,
         ).pack(anchor="w")
 
-        tk.Checkbutton(
-            steps_in,
-            text="Khóa Read-only file GameUserSettings.ini khi bật",
-            variable=self.var_ini_readonly,
-            command=self._persist_preferences,
-            font=FONT_BODY,
-            fg=TEXT_MUTED,
-            bg=BG_SURFACE,
-            selectcolor=BG_ELEVATED,
-            activebackground=BG_SURFACE,
-        ).pack(anchor="w")
-
         timeout_row = tk.Frame(steps_in, bg=BG_SURFACE)
         timeout_row.pack(fill="x")
         tk.Checkbutton(
@@ -1300,7 +1287,6 @@ class TrueStretchedApp(tk.Tk):
             set_windows_resolution=self.var_step_win_res.get(),
             configure_mouse_precision=self.var_step_mouse_accel.get(),
             enhance_pointer_precision=(self.var_enhance_pointer_precision.get() == "Bật"),
-            set_ini_readonly=self.var_ini_readonly.get(),
             require_confirm_timeout=self.var_confirm_timeout.get(),
             confirm_timeout_seconds=timeout_sec,
             auto_watch_valorant=self.var_auto_watch.get(),
@@ -1347,7 +1333,6 @@ class TrueStretchedApp(tk.Tk):
         self.var_step_win_res.set(st.set_windows_resolution)
         self.var_step_mouse_accel.set(st.configure_mouse_precision)
         self.var_enhance_pointer_precision.set("Tắt (Khuyên dùng cho FPS)")
-        self.var_ini_readonly.set(st.set_ini_readonly)
         self.var_confirm_timeout.set(st.require_confirm_timeout)
         self.var_confirm_seconds.set(st.confirm_timeout_seconds)
         self.var_test_mode.set(st.test_mode_before_apply)

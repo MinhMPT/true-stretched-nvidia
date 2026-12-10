@@ -68,11 +68,10 @@ class ValorantAndSettingsTests(unittest.TestCase):
             backups = backup_valorant_inis([ini])
             self.assertEqual(len(backups), 1)
 
-            ok, _ = apply_valorant_stretched_settings([ini], 1440, 1080, set_readonly=True)
+            ok, _ = apply_valorant_stretched_settings([ini], 1440, 1080)
             self.assertTrue(ok)
-            self.assertFalse(bool(ini.stat().st_mode & stat.S_IWRITE))
+            self.assertTrue(bool(ini.stat().st_mode & stat.S_IWRITE))
 
-            os.chmod(ini, ini.stat().st_mode | stat.S_IWRITE)
             updated = ini.read_text(encoding="utf-8")
             self.assertIn("bShouldLetterbox=False", updated)
             self.assertIn("FullscreenMode=1", updated)

@@ -70,7 +70,7 @@ class OrchestratorAndLauncherTests(unittest.TestCase):
                             1440,
                             1080,
                             144,
-                            StepSettings(set_ini_readonly=False),
+                            StepSettings(),
                             on_step=lambda k, s, _d: steps_seen.append((k, s)),
                         )
                         self.assertTrue(ok)

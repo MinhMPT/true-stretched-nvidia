@@ -141,7 +141,6 @@ def apply_valorant_stretched_settings(
     ini_paths: List[Path],
     width: int,
     height: int,
-    set_readonly: bool = True,
     fullscreen_mode: int = 1,
 ) -> Tuple[bool, str]:
     """
@@ -204,8 +203,6 @@ def apply_valorant_stretched_settings(
             new_lines = final_lines
 
         ini_path.write_text(line_ending.join(new_lines) + line_ending, encoding="utf-8")
-        if set_readonly:
-            _set_readonly(ini_path, True)
         updated_count += 1
 
     if updated_count == 0:

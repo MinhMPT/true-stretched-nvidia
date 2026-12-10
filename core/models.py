@@ -74,7 +74,6 @@ class StepSettings:
     set_windows_resolution: bool = True
     configure_mouse_precision: bool = True
     enhance_pointer_precision: bool = False  # False = OFF (recommended for FPS)
-    set_ini_readonly: bool = True
     require_confirm_timeout: bool = True
     confirm_timeout_seconds: int = 15
     auto_watch_valorant: bool = False
@@ -133,7 +132,6 @@ class UserPreferences:
             set_windows_resolution=bool(raw_steps.get("set_windows_resolution", True)),
             configure_mouse_precision=bool(raw_steps.get("configure_mouse_precision", True)),
             enhance_pointer_precision=bool(raw_steps.get("enhance_pointer_precision", False)),
-            set_ini_readonly=bool(raw_steps.get("set_ini_readonly", True)),
             require_confirm_timeout=bool(raw_steps.get("require_confirm_timeout", True)),
             confirm_timeout_seconds=max(5, min(60, int(raw_steps.get("confirm_timeout_seconds", 15)))),
             auto_watch_valorant=bool(raw_steps.get("auto_watch_valorant", False)),
