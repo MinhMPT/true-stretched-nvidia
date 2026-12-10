@@ -142,19 +142,21 @@ def apply_valorant_stretched_settings(
     width: int,
     height: int,
     set_readonly: bool = True,
+    fullscreen_mode: int = 1,
 ) -> Tuple[bool, str]:
     """
-    Update Valorant GameUserSettings.ini for Windowed Fullscreen (2) + Fill (bShouldLetterbox=False).
+    Update Valorant GameUserSettings.ini for Windowed Fullscreen (1) + Fill (bShouldLetterbox=False).
     """
     if not ini_paths:
         return False, "Không tìm thấy file GameUserSettings.ini của Valorant."
 
+    mode_str = str(fullscreen_mode if fullscreen_mode in (0, 1, 2) else 1)
     target_keys: Dict[str, str] = {
         "bShouldLetterbox": "False",
         "bLastConfirmedShouldLetterbox": "False",
-        "FullscreenMode": "2",
-        "LastConfirmedFullscreenMode": "2",
-        "PreferredFullscreenMode": "2",
+        "FullscreenMode": mode_str,
+        "LastConfirmedFullscreenMode": mode_str,
+        "PreferredFullscreenMode": mode_str,
         "ResolutionSizeX": str(width),
         "ResolutionSizeY": str(height),
         "LastUserConfirmedResolutionSizeX": str(width),

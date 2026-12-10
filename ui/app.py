@@ -208,6 +208,14 @@ class TrueStretchedApp(tk.Tk):
         self.var_max_hz_label = tk.StringVar(value="Max an toàn: -- Hz")
         self.var_hotkey_label = tk.StringVar(value="Phím tắt khẩn cấp: Ctrl+Shift+F12")
         self.var_val_profile_filter = tk.StringVar(value="Tất cả tài khoản")
+        mode_labels = {
+            1: "Windowed Fullscreen (1 - Khuyên dùng)",
+            0: "Fullscreen (0)",
+            2: "Legacy Mode (2)",
+        }
+        self.var_val_display_mode = tk.StringVar(
+            value=mode_labels.get(st.valorant_fullscreen_mode, mode_labels[1])
+        )
 
         self._step_badges: Dict[str, tk.Label] = {}
         self._valorant_profiles: List[ValorantProfileInfo] = []
@@ -819,6 +827,22 @@ class TrueStretchedApp(tk.Tk):
             command=self._rename_valorant_profile,
         ).pack(side="right")
 
+        mode_row = tk.Frame(val_in, bg=BG_SURFACE)
+        mode_row.pack(fill="x", pady=(6, 0))
+        tk.Label(mode_row, text="Display Mode (Game):", font=FONT_BODY, fg=TEXT_MUTED, bg=BG_SURFACE).pack(side="left")
+        self._val_mode_combo = ttk.Combobox(
+            mode_row,
+            textvariable=self.var_val_display_mode,
+            values=[
+                "Windowed Fullscreen (1 - Khuyên dùng)",
+                "Fullscreen (0)",
+                "Legacy Mode (2)",
+            ],
+            state="readonly",
+        )
+        self._val_mode_combo.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        self._val_mode_combo.bind("<<ComboboxSelected>>", lambda _e: self._persist_preferences())
+
         # 3. Live Execution Log
         log_panel = self._panel(parent, fill="both", expand=True)
         log_in = tk.Frame(log_panel, bg=BG_SURFACE, padx=16, pady=12)
@@ -1182,6 +1206,8 @@ class TrueStretchedApp(tk.Tk):
         prof = self._selected_valorant_profile_obj()
         selected_profiles = [prof.profile_id] if prof else []
         performer = "display" if "Display" in self.var_scaling_performer.get() else "gpu"
+        mode_str = self.var_val_display_mode.get()
+        val_mode = 0 if "(0)" in mode_str else (2 if "(2)" in mode_str else 1)
 
         return StepSettings(
             create_nvidia_profile=self.var_step_nvidia_res.get(),
@@ -1190,6 +1216,7 @@ class TrueStretchedApp(tk.Tk):
             scaling_performer=performer,
             disable_monitor_driver=self.var_step_mon_driver.get(),
             configure_valorant_ini=self.var_step_valorant_ini.get(),
+            valorant_fullscreen_mode=val_mode,
             set_windows_resolution=self.var_step_win_res.get(),
             set_ini_readonly=self.var_ini_readonly.get(),
             require_confirm_timeout=self.var_confirm_timeout.get(),
@@ -1245,6 +1272,7 @@ class TrueStretchedApp(tk.Tk):
         self.var_scaling_performer.set("GPU (Full-screen Stretched)")
         self.var_auto_watch.set(st.auto_watch_valorant)
         self.var_custom_val_dir.set("")
+        self.var_val_display_mode.set("Windowed Fullscreen (1 - Khuyên dùng)")
         self._watcher.stop()
         self._restoring_prefs = False
         self._refresh_monitors(apply_saved_prefs=False)

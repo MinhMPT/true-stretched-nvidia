@@ -67,6 +67,7 @@ class StepSettings:
     scaling_performer: str = "gpu"  # "gpu" or "display"
     disable_monitor_driver: bool = True
     configure_valorant_ini: bool = True
+    valorant_fullscreen_mode: int = 1  # 1=Windowed Fullscreen, 0=Fullscreen, 2=Windowed
     set_windows_resolution: bool = True
     set_ini_readonly: bool = True
     require_confirm_timeout: bool = True
@@ -121,6 +122,9 @@ class UserPreferences:
             else "gpu",
             disable_monitor_driver=bool(raw_steps.get("disable_monitor_driver", True)),
             configure_valorant_ini=bool(raw_steps.get("configure_valorant_ini", True)),
+            valorant_fullscreen_mode=int(raw_steps.get("valorant_fullscreen_mode", 1))
+            if int(raw_steps.get("valorant_fullscreen_mode", 1)) in (0, 1, 2)
+            else 1,
             set_windows_resolution=bool(raw_steps.get("set_windows_resolution", True)),
             set_ini_readonly=bool(raw_steps.get("set_ini_readonly", True)),
             require_confirm_timeout=bool(raw_steps.get("require_confirm_timeout", True)),

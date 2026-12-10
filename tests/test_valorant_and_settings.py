@@ -75,8 +75,8 @@ class ValorantAndSettingsTests(unittest.TestCase):
             os.chmod(ini, ini.stat().st_mode | stat.S_IWRITE)
             updated = ini.read_text(encoding="utf-8")
             self.assertIn("bShouldLetterbox=False", updated)
-            self.assertIn("FullscreenMode=2", updated)
-            self.assertIn("LastConfirmedFullscreenMode=2", updated)
+            self.assertIn("FullscreenMode=1", updated)
+            self.assertIn("LastConfirmedFullscreenMode=1", updated)
             self.assertIn("DesiredScreenWidth=1440", updated)
             self.assertIn("OtherSetting=42", updated)
 

@@ -75,7 +75,7 @@ class OrchestratorAndLauncherTests(unittest.TestCase):
                         self.assertEqual(mock_res.call_count, 3)
                         self.assertGreaterEqual(mock_scale.call_count, 2)
                         self.assertIn(("mon_driver", "done"), steps_seen)
-                        self.assertIn("FullscreenMode=2", ini_file.read_text())
+                        self.assertIn("FullscreenMode=1", ini_file.read_text())
 
                         with (
                             patch("core.orchestrator.enable_monitor_driver", return_value=(True, "Enabled")),
