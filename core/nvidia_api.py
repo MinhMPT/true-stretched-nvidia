@@ -1,0 +1,307 @@
+from __future__ import annotations
+
+import ctypes
+import subprocess
+import time
+from typing import Optional, Tuple
+
+from core.display_win32 import change_display_resolution, has_display_mode
+
+# NVAPI QueryInterface IDs
+NVAPI_INITIALIZE = 0x0150E828
+NVAPI_UNLOAD = 0xD22BDD7E
+NVAPI_DISP_GET_DISPLAY_ID_BY_NAME = 0xAE457190
+NVAPI_DISP_TRY_CUSTOM_DISPLAY = 0x1E9D8A31
+NVAPI_DISP_SAVE_CUSTOM_DISPLAY = 0x49882876
+
+NVAPI_OK = 0
+
+
+class NV_TIMINGEXT(ctypes.Structure):
+    _fields_ = [
+        ("flag", ctypes.c_uint32),
+        ("rr", ctypes.c_uint16),
+        ("rrx1k", ctypes.c_uint32),
+        ("aspect", ctypes.c_uint32),
+        ("rep", ctypes.c_uint16),
+        ("status", ctypes.c_uint32),
+        ("name", ctypes.c_char * 40),
+    ]
+
+
+class NV_TIMING(ctypes.Structure):
+    _fields_ = [
+        ("HVisible", ctypes.c_uint16),
+        ("HBorder", ctypes.c_uint16),
+        ("HFrontPorch", ctypes.c_uint16),
+        ("HSyncWidth", ctypes.c_uint16),
+        ("HTotal", ctypes.c_uint16),
+        ("HSyncPol", ctypes.c_uint8),
+        ("VVisible", ctypes.c_uint16),
+        ("VBorder", ctypes.c_uint16),
+        ("VFrontPorch", ctypes.c_uint16),
+        ("VSyncWidth", ctypes.c_uint16),
+        ("VTotal", ctypes.c_uint16),
+        ("VSyncPol", ctypes.c_uint8),
+        ("interlaced", ctypes.c_uint8),
+        ("pclk", ctypes.c_uint32),  # in 10kHz units
+        ("etc", NV_TIMINGEXT),
+    ]
+
+
+class NV_CUSTOM_DISPLAY(ctypes.Structure):
+    _fields_ = [
+        ("version", ctypes.c_uint32),
+        ("width", ctypes.c_uint32),
+        ("height", ctypes.c_uint32),
+        ("depth", ctypes.c_uint32),
+        ("colorFormat", ctypes.c_uint32),
+        ("srcPartition", ctypes.c_float * 4),
+        ("xRatio", ctypes.c_float),
+        ("yRatio", ctypes.c_float),
+        ("timing", NV_TIMING),
+        ("hwModeSetOnly", ctypes.c_uint32),
+    ]
+
+
+def _make_version(struct_cls: type[ctypes.Structure], ver: int) -> int:
+    return ctypes.sizeof(struct_cls) | (ver << 16)
+
+
+def _compute_cvt_rb_timing(width: int, height: int, refresh_hz: int) -> NV_TIMING:
+    """
+    Compute a safe CVT Reduced Blanking (CVT-RB) timing for custom resolutions.
+    Avoids overclocking pixel clock while maintaining high-refresh stability.
+    """
+    if width <= 0 or height <= 0 or refresh_hz <= 0:
+        raise ValueError("Width, height, and refresh_hz must be positive.")
+
+    h_blank = 160
+    h_front_porch = 48
+    h_sync = 32
+    h_total = width + h_blank
+
+    # Minimum vertical blanking interval ~460 us for CVT-RB (clamped safely)
+    denom = max(0.25, 1.0 - (460e-6 * refresh_hz))
+    v_total_min = int(height / denom)
+    v_blank = max(6, v_total_min - height)
+    v_front_porch = 3
+    v_sync = 6
+    v_total = height + v_blank
+
+    # Pixel clock in Hz -> NVAPI expects 10kHz units
+    pclk_hz = h_total * v_total * refresh_hz
+    pclk_10khz = int(round(pclk_hz / 10_000.0))
+
+    timing = NV_TIMING()
+    timing.HVisible = width
+    timing.HBorder = 0
+    timing.HFrontPorch = h_front_porch
+    timing.HSyncWidth = h_sync
+    timing.HTotal = h_total
+    timing.HSyncPol = 0  # Positive
+
+    timing.VVisible = height
+    timing.VBorder = 0
+    timing.VFrontPorch = v_front_porch
+    timing.VSyncWidth = v_sync
+    timing.VTotal = v_total
+    timing.VSyncPol = 1  # Negative (standard CVT-RB)
+    timing.interlaced = 0
+    timing.pclk = pclk_10khz
+
+    timing.etc.rr = refresh_hz
+    timing.etc.rrx1k = refresh_hz * 1000
+    timing.etc.flag = 0
+    timing.etc.name = f"{width}x{height}@{refresh_hz}Hz".encode("ascii", errors="ignore")[:39]
+    return timing
+
+
+class NvidiaController:
+    """Wrapper around nvapi64.dll for custom resolutions & scaling."""
+
+    def __init__(self) -> None:
+        self._dll: Optional[ctypes.CDLL] = None
+        self._query = None
+        self._initialized = False
+
+    def is_available(self) -> bool:
+        if self._initialized:
+            return True
+        try:
+            self._dll = ctypes.CDLL("nvapi64.dll")
+            self._query = self._dll.nvapi_QueryInterface
+            self._query.restype = ctypes.c_void_p
+            self._query.argtypes = [ctypes.c_uint32]
+
+            init_ptr = self._query(NVAPI_INITIALIZE)
+            if not init_ptr:
+                return False
+            init_fn = ctypes.CFUNCTYPE(ctypes.c_int)(init_ptr)
+            if init_fn() == NVAPI_OK:
+                self._initialized = True
+                return True
+        except Exception:
+            pass
+        return False
+
+    def unload(self) -> None:
+        if self._initialized and self._query:
+            try:
+                ptr = self._query(NVAPI_UNLOAD)
+                if ptr:
+                    ctypes.CFUNCTYPE(ctypes.c_int)(ptr)()
+            except Exception:
+                pass
+            finally:
+                self._initialized = False
+
+    def _get_func(self, func_id: int, restype, argtypes):
+        if not self.is_available() or not self._query:
+            return None
+        ptr = self._query(func_id)
+        if not ptr:
+            return None
+        return ctypes.CFUNCTYPE(restype, *argtypes)(ptr)
+
+    def get_display_id(self, device_name: str) -> Optional[int]:
+        fn = self._get_func(
+            NVAPI_DISP_GET_DISPLAY_ID_BY_NAME,
+            ctypes.c_int,
+            [ctypes.c_char_p, ctypes.POINTER(ctypes.c_uint32)],
+        )
+        if not fn:
+            return None
+        disp_id = ctypes.c_uint32(0)
+        rc = fn(device_name.encode("ascii", errors="ignore"), ctypes.byref(disp_id))
+        if rc == NVAPI_OK and disp_id.value != 0:
+            return int(disp_id.value)
+        return None
+
+    def ensure_custom_resolution(
+        self,
+        device_name: str,
+        width: int,
+        height: int,
+        refresh_hz: int,
+        max_safe_hz: int,
+    ) -> Tuple[bool, str]:
+        """
+        Ensure custom resolution profile exists without overclocking.
+        Returns (success, message).
+        """
+        if width < 640 or height < 480:
+            return False, f"Độ phân giải {width}x{height} quá nhỏ (tối thiểu 640x480)."
+
+        if refresh_hz > max_safe_hz:
+            return (
+                False,
+                f"Từ chối tạo profile {width}x{height}@{refresh_hz}Hz vì vượt quá mức an toàn ({max_safe_hz}Hz).",
+            )
+
+        if has_display_mode(device_name, width, height, refresh_hz):
+            return True, f"Profile {width}x{height} @ {refresh_hz}Hz đã tồn tại sẵn trong hệ thống."
+
+        if not self.is_available():
+            return (
+                False,
+                "Không tải được nvapi64.dll. Hãy đảm bảo máy dùng GPU NVIDIA và đã cài driver chính thức.",
+            )
+
+        disp_id = self.get_display_id(device_name)
+        if disp_id is None:
+            return (
+                False,
+                f"NVAPI không tìm thấy DisplayId cho {device_name} (có thể màn hình đang chạy qua iGPU/Optimus).",
+            )
+
+        try_fn = self._get_func(
+            NVAPI_DISP_TRY_CUSTOM_DISPLAY,
+            ctypes.c_int,
+            [ctypes.POINTER(ctypes.c_uint32), ctypes.c_uint32, ctypes.POINTER(NV_CUSTOM_DISPLAY)],
+        )
+        save_fn = self._get_func(
+            NVAPI_DISP_SAVE_CUSTOM_DISPLAY,
+            ctypes.c_int,
+            [ctypes.POINTER(ctypes.c_uint32), ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32],
+        )
+        if not try_fn or not save_fn:
+            return False, "Driver NVIDIA hiện tại không hỗ trợ API Try/SaveCustomDisplay."
+
+        custom = NV_CUSTOM_DISPLAY()
+        custom.version = _make_version(NV_CUSTOM_DISPLAY, 1)
+        custom.width = width
+        custom.height = height
+        custom.depth = 32
+        custom.colorFormat = 0
+        custom.srcPartition[:] = [0.0, 0.0, 1.0, 1.0]
+        custom.xRatio = 1.0
+        custom.yRatio = 1.0
+        custom.timing = _compute_cvt_rb_timing(width, height, refresh_hz)
+        custom.hwModeSetOnly = 0
+
+        disp_arr = (ctypes.c_uint32 * 1)(disp_id)
+        rc_try = try_fn(disp_arr, 1, ctypes.byref(custom))
+        if rc_try != NVAPI_OK:
+            return (
+                False,
+                f"NvAPI_DISP_TryCustomDisplay trả về mã {rc_try} (có thể bị chặn bởi DSC/DSR hoặc driver).",
+            )
+
+        rc_save = save_fn(disp_arr, 1, 1, 0)
+        if rc_save != NVAPI_OK:
+            return (
+                False,
+                f"Đã thử thành công nhưng NvAPI_DISP_SaveCustomDisplay trả về mã {rc_save}.",
+            )
+
+        time.sleep(0.3)
+        ok_test, _ = change_display_resolution(device_name, width, height, refresh_hz, test_only=True)
+        if not ok_test and not has_display_mode(device_name, width, height, refresh_hz):
+            return (
+                False,
+                "Đã lưu qua NVAPI nhưng Windows chưa nhận mode mới. Hãy kiểm tra trong NVIDIA Control Panel.",
+            )
+
+        return True, f"Đã tạo và xác minh profile NVIDIA {width}x{height} @ {refresh_hz}Hz (CVT-RB an toàn)."
+
+    def set_fullscreen_gpu_scaling(self, device_name: str) -> Tuple[bool, str]:
+        """
+        Verify NVIDIA GPU control of the display and remind about Full-screen GPU scaling.
+        """
+        if not self.is_available():
+            return False, "Không thể kết nối NVAPI để kiểm tra Scaling."
+
+        disp_id = self.get_display_id(device_name)
+        if disp_id is None:
+            return (
+                False,
+                "Màn hình không kết nối trực tiếp GPU NVIDIA (Optimus). Không thể chỉnh NVIDIA Display Scaling.",
+            )
+
+        return (
+            True,
+            "Đã xác nhận GPU NVIDIA đang điều khiển màn hình. "
+            "Hãy đảm bảo mục 'Adjust desktop size and position' đang chọn Full-screen & Perform scaling on: GPU.",
+        )
+
+    @staticmethod
+    def open_nvidia_control_panel() -> bool:
+        """Open NVIDIA Control Panel for manual verification if needed."""
+        try:
+            subprocess.Popen(["nvcplui.exe"], creationflags=subprocess.CREATE_NO_WINDOW)
+            return True
+        except Exception:
+            try:
+                subprocess.Popen(
+                    [
+                        "cmd",
+                        "/c",
+                        "start",
+                        "shell:AppsFolder\\NVIDIACorp.NVIDIAControlPanel_56jybvy8sckqj!NVIDIACorp.NVIDIAControlPanel",
+                    ],
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+                return True
+            except Exception:
+                return False
