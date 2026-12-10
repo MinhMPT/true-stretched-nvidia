@@ -185,6 +185,10 @@ class TrueStretchedApp(tk.Tk):
         self.var_step_mon_driver = tk.BooleanVar(value=st.disable_monitor_driver)
         self.var_step_valorant_ini = tk.BooleanVar(value=st.configure_valorant_ini)
         self.var_step_win_res = tk.BooleanVar(value=st.set_windows_resolution)
+        self.var_step_mouse_accel = tk.BooleanVar(value=st.configure_mouse_precision)
+        self.var_enhance_pointer_precision = tk.StringVar(
+            value="Bật" if st.enhance_pointer_precision else "Tắt (Khuyên dùng cho FPS)"
+        )
         self.var_ini_readonly = tk.BooleanVar(value=st.set_ini_readonly)
         self.var_confirm_timeout = tk.BooleanVar(value=st.require_confirm_timeout)
         self.var_confirm_seconds = tk.IntVar(value=st.confirm_timeout_seconds)
@@ -620,11 +624,12 @@ class TrueStretchedApp(tk.Tk):
 
         step_defs = [
             ("backup", "0. Lưu backup trạng thái ban đầu (bắt buộc)", None),
-            ("nvidia_res", "1-2. Tạo profile NVIDIA & giữ Hz an toàn", self.var_step_nvidia_res),
-            ("nvidia_scale", "3. NVIDIA Scaling: Full-screen trên GPU", self.var_step_nvidia_scale),
-            ("valorant_ini", "5. Chỉnh Valorant: Windowed Fullscreen + Fill", self.var_step_valorant_ini),
-            ("win_res", "6. Đổi độ phân giải Windows & ổn định Hz", self.var_step_win_res),
-            ("mon_driver", "4. Tắt PnP Monitor Driver của màn hình chọn", self.var_step_mon_driver),
+            ("nvidia_res", "1. Tạo profile NVIDIA & giữ Hz an toàn", self.var_step_nvidia_res),
+            ("nvidia_scale", "2. NVIDIA Scaling: Full-screen trên GPU", self.var_step_nvidia_scale),
+            ("valorant_ini", "3. Chỉnh Valorant: Windowed Fullscreen + Fill", self.var_step_valorant_ini),
+            ("win_res", "4. Đổi độ phân giải Windows & ổn định Hz", self.var_step_win_res),
+            ("mon_driver", "5. Tắt PnP Monitor Driver của màn hình chọn", self.var_step_mon_driver),
+            ("mouse_accel", "6. Chuột: Chỉnh Enhance pointer precision", self.var_step_mouse_accel),
         ]
 
         for key, label_txt, var in step_defs:
@@ -682,6 +687,37 @@ class TrueStretchedApp(tk.Tk):
             pady=1,
             cursor="hand2",
             command=self._apply_scaling_now,
+        ).pack(side="left")
+
+        mouse_row = tk.Frame(steps_in, bg=BG_SURFACE)
+        mouse_row.pack(fill="x", pady=(0, 4))
+        tk.Label(
+            mouse_row,
+            text="Enhance pointer precision:",
+            font=FONT_BODY,
+            fg=TEXT_MUTED,
+            bg=BG_SURFACE,
+        ).pack(side="left")
+        self._mouse_combo = ttk.Combobox(
+            mouse_row,
+            textvariable=self.var_enhance_pointer_precision,
+            values=["Tắt (Khuyên dùng cho FPS)", "Bật"],
+            state="readonly",
+            width=23,
+        )
+        self._mouse_combo.pack(side="left", padx=(8, 6))
+        self._mouse_combo.bind("<<ComboboxSelected>>", lambda _e: self._persist_preferences())
+        tk.Button(
+            mouse_row,
+            text="Áp dụng ngay",
+            font=FONT_BODY,
+            fg=ACCENT_SAFE,
+            bg=BG_ELEVATED,
+            relief="flat",
+            padx=8,
+            pady=1,
+            cursor="hand2",
+            command=self._apply_mouse_precision_now,
         ).pack(side="left")
 
         tk.Checkbutton(
@@ -1262,6 +1298,8 @@ class TrueStretchedApp(tk.Tk):
             configure_valorant_ini=self.var_step_valorant_ini.get(),
             valorant_fullscreen_mode=val_mode,
             set_windows_resolution=self.var_step_win_res.get(),
+            configure_mouse_precision=self.var_step_mouse_accel.get(),
+            enhance_pointer_precision=(self.var_enhance_pointer_precision.get() == "Bật"),
             set_ini_readonly=self.var_ini_readonly.get(),
             require_confirm_timeout=self.var_confirm_timeout.get(),
             confirm_timeout_seconds=timeout_sec,
@@ -1307,6 +1345,8 @@ class TrueStretchedApp(tk.Tk):
         self.var_step_mon_driver.set(st.disable_monitor_driver)
         self.var_step_valorant_ini.set(st.configure_valorant_ini)
         self.var_step_win_res.set(st.set_windows_resolution)
+        self.var_step_mouse_accel.set(st.configure_mouse_precision)
+        self.var_enhance_pointer_precision.set("Tắt (Khuyên dùng cho FPS)")
         self.var_ini_readonly.set(st.set_ini_readonly)
         self.var_confirm_timeout.set(st.require_confirm_timeout)
         self.var_confirm_seconds.set(st.confirm_timeout_seconds)
@@ -1351,6 +1391,19 @@ class TrueStretchedApp(tk.Tk):
             self.logger.info(msg_nv)
         else:
             self.logger.warning(msg_nv)
+        self._persist_preferences()
+
+    def _apply_mouse_precision_now(self) -> None:
+        from core.mouse_settings import set_enhance_pointer_precision
+
+        enabled = self.var_enhance_pointer_precision.get() == "Bật"
+        ok, msg = set_enhance_pointer_precision(enabled)
+        if ok:
+            self.logger.success(msg)
+            self._update_step_badge("mouse_accel", "done", "Bật" if enabled else "Tắt (Raw)")
+        else:
+            self.logger.error(msg)
+            self._update_step_badge("mouse_accel", "error", "Lỗi")
         self._persist_preferences()
 
     def _handle_tk_exception(self, exc_type, exc_value, exc_tb) -> None:

@@ -72,6 +72,8 @@ class StepSettings:
     configure_valorant_ini: bool = True
     valorant_fullscreen_mode: int = 1  # 1=Windowed Fullscreen, 0=Fullscreen, 2=Windowed
     set_windows_resolution: bool = True
+    configure_mouse_precision: bool = True
+    enhance_pointer_precision: bool = False  # False = OFF (recommended for FPS)
     set_ini_readonly: bool = True
     require_confirm_timeout: bool = True
     confirm_timeout_seconds: int = 15
@@ -129,6 +131,8 @@ class UserPreferences:
             if int(raw_steps.get("valorant_fullscreen_mode", 1)) in (0, 1, 2)
             else 1,
             set_windows_resolution=bool(raw_steps.get("set_windows_resolution", True)),
+            configure_mouse_precision=bool(raw_steps.get("configure_mouse_precision", True)),
+            enhance_pointer_precision=bool(raw_steps.get("enhance_pointer_precision", False)),
             set_ini_readonly=bool(raw_steps.get("set_ini_readonly", True)),
             require_confirm_timeout=bool(raw_steps.get("require_confirm_timeout", True)),
             confirm_timeout_seconds=max(5, min(60, int(raw_steps.get("confirm_timeout_seconds", 15)))),
@@ -168,6 +172,7 @@ class BackupState:
     original_height: int = 0
     original_hz: int = 0
     original_scaling: int = 0
+    original_mouse_params: List[int] = field(default_factory=list)
     driver_was_enabled: bool = True
     target_width: int = 0
     target_height: int = 0
@@ -191,6 +196,7 @@ class BackupState:
             original_height=int(data.get("original_height", 0)),
             original_hz=int(data.get("original_hz", 0)),
             original_scaling=int(data.get("original_scaling", 0)),
+            original_mouse_params=[int(x) for x in data.get("original_mouse_params", [])],
             driver_was_enabled=bool(data.get("driver_was_enabled", True)),
             target_width=int(data.get("target_width", 0)),
             target_height=int(data.get("target_height", 0)),

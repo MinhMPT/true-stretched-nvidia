@@ -11,14 +11,15 @@
 
 > [!IMPORTANT]
 > **Read Before Using:**
-> 1. **Administrator Privileges Required:** Toggling the PnP Monitor driver requires elevation. Launching `run.py`, `Start-TrueStretched.bat`, or `builds/TrueStretchedNVIDIA.exe` automatically prompts for Windows UAC elevation.
-> 2. **Laptops & MUX Switch:**
+> 1. **Known Issue — Custom Resolution Creation:** On some NVIDIA driver and panel combinations (especially laptop eDP or high-refresh displays), creating a new custom resolution directly via the app's NVAPI step (`NvAPI_DISP_SaveCustomDisplay`) may fail with `NVAPI_ERROR (-1)`. **Recommended workaround:** Create your custom resolution **manually once in NVIDIA Control Panel** (*Change resolution -> Customize... -> Create Custom Resolution*), then use **Sync from NVIDIA** inside the app (or uncheck Steps 1–2).
+> 2. **Administrator Privileges Required:** Toggling the PnP Monitor driver requires elevation. Launching `run.py`, `Start-TrueStretched.bat`, or `builds/TrueStretchedNVIDIA.exe` automatically prompts for Windows UAC elevation.
+> 3. **Laptops & MUX Switch:**
 >    * Switch your laptop to **dGPU Only (`NVIDIA GPU only`)** in BIOS or NVIDIA Control Panel (*Manage Display Mode*) before activating. Standard Optimus (iGPU-routed) panels do not expose NVIDIA Custom Resolutions.
 >    * Disabling the PnP Monitor driver temporarily hides the Windows brightness slider; it returns as soon as you restore your native display state.
 >    * Some OEM laptop eDP panels lock custom timings in firmware/driver. If NVAPI cannot inject a custom resolution, create it manually in NVIDIA Control Panel or CRU and uncheck Steps 1–2 in the app.
-> 3. **Close Valorant First:** Exit Valorant before activating so the game client does not overwrite `GameUserSettings.ini` upon closing.
-> 4. **NVIDIA Scaling Setting:** Ensure *Adjust desktop size and position* in NVIDIA Control Panel is set to **Full-screen** with *Perform scaling on:* **GPU**.
-> 5. **Riot Vanguard Compatibility:** This tool uses standard Windows APIs (`ChangeDisplaySettingsExW`, `pnputil` / `Disable-PnpDevice`), official `nvapi64.dll` calls, and local `.ini` user configuration edits. It never injects into or modifies game binaries or memory.
+> 4. **Close Valorant First:** Exit Valorant before activating so the game client does not overwrite `GameUserSettings.ini` upon closing.
+> 5. **NVIDIA Scaling Setting:** Ensure *Adjust desktop size and position* in NVIDIA Control Panel is set to **Full-screen** with *Perform scaling on:* **GPU**.
+> 6. **Riot Vanguard Compatibility:** This tool uses standard Windows APIs (`ChangeDisplaySettingsExW`, `pnputil` / `Disable-PnpDevice`), official `nvapi64.dll` calls, and local `.ini` user configuration edits. It never injects into or modifies game binaries or memory.
 
 > [!WARNING]
 > **Emergency Restore Hotkey:** Press **`Ctrl + Shift + F12`** (or `Ctrl + Alt + F12` if already bound by another application) at any time to immediately restore your original display resolution, refresh rate, PnP monitor driver, and Valorant configuration.
@@ -36,14 +37,15 @@ You assume full responsibility for any system changes made while using this appl
 ## Key Features
 
 * **Atomic Backup & Crash Recovery (Step 0):** Saves a persistent snapshot of your native resolution, refresh rate, PnP monitor state, and `GameUserSettings.ini` files to `%LOCALAPPDATA%\TrueStretchedNvidia\backup_state.json`. If power is lost or the app closes unexpectedly while active, the next launch prompts for one-click recovery.
-* **Dynamic Aspect Presets & Safe Max Hz (Steps 1–2):**
+* **Dynamic Aspect Presets & Safe Max Hz (Step 1):**
   * Automatically computes `4:3`, `5:4`, `~16:11`, `16:10`, and classic competitive presets aligned to multiples of 8 for clean GPU timing (supports `1080p`, `1440p`, `4K`, and `16:10` laptop displays).
   * Combines WMI EDID data with `EnumDisplaySettingsExW` to detect the highest **non-overclocked** refresh rate (including `144Hz`, `240Hz`, and `360Hz+` DisplayID panels) and blocks overclocking.
-  * Creates custom resolutions via `nvapi64.dll` using **CVT-RB** timing (with `(1,1)` / `(0,0)` / `(1,0)` save fallbacks, `RevertCustomDisplayTrial` cleanup on failure, and a dedicated **Create NVIDIA Profile** button in the UI) and validates with `CDS_TEST`.
-* **Full-Screen Scaling & Performer Switch (Step 3):** Forces Windows CCD `DISPLAYCONFIG_SCALING_STRETCHED` and `DMDFO_STRETCH` (eliminating side black bars) and lets you switch **Perform scaling on** between **GPU** and **Display** directly from the UI (with a one-click apply button).
-* **Exact Multi-Monitor Targeting (Step 4):** Maps the selected display to its exact `PnPDeviceID` so secondary monitors remain untouched.
-* **Multi-Account Valorant Management (Step 5):** Scans `%LOCALAPPDATA%\VALORANT\Saved\Config\`, sorts profiles by most recently played, displays region and last modified timestamp, supports custom account aliases, and optionally locks `GameUserSettings.ini` as `Read-only`.
-* **Refresh-Rate Stabilization (Step 6):** Applies Windows display resolution and re-verifies the active refresh rate right after disabling the monitor driver, automatically re-applying your target Hz if Windows falls back to `60Hz`.
+  * Supports syncing custom resolutions already created in NVIDIA Control Panel via `NvAPI_DISP_EnumCustomDisplay` (**Sync from NVIDIA**), and attempts programmatic creation via `nvapi64.dll` *(note: manual creation in NVIDIA Control Panel is recommended if your driver rejects NVAPI `SaveCustomDisplay`)*.
+* **Full-Screen Scaling & Performer Switch (Step 2):** Forces Windows CCD `DISPLAYCONFIG_SCALING_STRETCHED` and `DMDFO_STRETCH` (eliminating side black bars) and lets you switch **Perform scaling on** between **GPU** and **Display** directly from the UI (with a one-click apply button).
+* **Multi-Account Valorant Management (Step 3):** Scans `%LOCALAPPDATA%\VALORANT\Saved\Config\`, sorts profiles by most recently played, displays region and last modified timestamp, supports custom account aliases, and optionally locks `GameUserSettings.ini` as `Read-only`.
+* **Refresh-Rate Stabilization (Step 4):** Applies Windows display resolution and re-verifies the active refresh rate right after disabling the monitor driver, automatically re-applying your target Hz if Windows falls back to `60Hz`.
+* **Exact Multi-Monitor Targeting (Step 5):** Maps the selected display to its exact `PnPDeviceID` so secondary monitors remain untouched.
+* **Mouse Precision Toggle (Step 6):** Enables or disables Windows **Enhance pointer precision** (`SystemParametersInfoW` `SPI_SETMOUSE`) directly or during activation, with automatic backup and restore.
 * **Configurable Auto-Rollback Timer:** Prompts for visual confirmation (default `15s`, configurable `5–60s`) and automatically reverts all changes if unconfirmed.
 * **Auto-Watch Mode:** Optionally monitors `VALORANT-Win64-Shipping.exe` to activate True Stretched when Valorant launches and restore automatically when the game exits.
 * **Persistent Execution Log & Detailed Diagnostics:** Reloads historical logs from previous sessions on startup, logs exact Win32/NVAPI/pnputil error codes and stack traces on failure, and supports one-click disk log clearing.

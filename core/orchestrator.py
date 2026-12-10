@@ -23,6 +23,11 @@ from core.monitor_driver import (
     enable_monitor_driver,
     get_monitor_driver_status,
 )
+from core.mouse_settings import (
+    get_mouse_params,
+    restore_mouse_params,
+    set_enhance_pointer_precision,
+)
 from core.nvidia_api import NvidiaController
 from core.valorant_config import (
     apply_valorant_stretched_settings,
@@ -165,6 +170,7 @@ class TrueStretchedOrchestrator:
             drv_status = get_monitor_driver_status(monitor.pnp_device_id)
             was_enabled = drv_status.upper() != "ERROR"
             orig_scaling = get_display_scaling(monitor.device_name)
+            orig_mouse = list(get_mouse_params())
 
             backup = BackupState(
                 is_active=True,
@@ -175,6 +181,7 @@ class TrueStretchedOrchestrator:
                 original_height=orig_h,
                 original_hz=orig_hz,
                 original_scaling=orig_scaling,
+                original_mouse_params=orig_mouse,
                 driver_was_enabled=was_enabled,
                 target_width=target_w,
                 target_height=target_h,
@@ -338,6 +345,23 @@ class TrueStretchedOrchestrator:
             else:
                 report("mon_driver", "skipped", "Đã tắt")
 
+            # Step 6: Mouse Enhance pointer precision
+            if settings.configure_mouse_precision:
+                report("mouse_accel", "running", "Đang chỉnh chuột...")
+                ok_m, msg_m = set_enhance_pointer_precision(settings.enhance_pointer_precision)
+                if ok_m:
+                    self.logger.success(f"[Bước 6] {msg_m}")
+                    report(
+                        "mouse_accel",
+                        "done",
+                        "Bật" if settings.enhance_pointer_precision else "Tắt (Raw)",
+                    )
+                else:
+                    self.logger.warning(f"[Bước 6] {msg_m}")
+                    report("mouse_accel", "warning", "Lỗi chỉnh chuột")
+            else:
+                report("mouse_accel", "skipped", "Đã tắt")
+
             self.logger.success("Hoàn tất kích hoạt True Stretched!")
             return True
         except Exception as exc:
@@ -405,9 +429,17 @@ class TrueStretchedOrchestrator:
             _, msg = restore_valorant_inis(backup.valorant_backups)
             self.logger.success(msg)
 
+        # 4. Restore Mouse Enhance pointer precision
+        if backup.original_mouse_params:
+            ok_m, msg_m = restore_mouse_params(backup.original_mouse_params)
+            if ok_m:
+                self.logger.success(msg_m)
+            else:
+                self.logger.warning(msg_m)
+
         clear_active_flag()
         if on_step:
-            for key in ("backup", "nvidia_res", "nvidia_scale", "valorant_ini", "win_res", "mon_driver"):
+            for key in ("backup", "nvidia_res", "nvidia_scale", "valorant_ini", "win_res", "mon_driver", "mouse_accel"):
                 on_step(key, "pending", "")
 
         if all_ok:

@@ -182,6 +182,36 @@ class ValorantAndSettingsTests(unittest.TestCase):
                 finally:
                     logger.close()
 
+    def test_mouse_enhance_pointer_precision_mocked(self) -> None:
+        from core.mouse_settings import (
+            SPI_GETMOUSE,
+            SPI_SETMOUSE,
+            get_mouse_params,
+            restore_mouse_params,
+            set_enhance_pointer_precision,
+        )
+
+        captured = []
+
+        def fake_spi(action, _ui, ptr, _flags):
+            if action == SPI_GETMOUSE:
+                ptr[0], ptr[1], ptr[2] = 6, 10, 1
+                return 1
+            if action == SPI_SETMOUSE:
+                captured.append((ptr[0], ptr[1], ptr[2]))
+                return 1
+            return 0
+
+        with patch("core.mouse_settings.user32.SystemParametersInfoW", side_effect=fake_spi):
+            self.assertEqual(get_mouse_params(), (6, 10, 1))
+            ok_off, _ = set_enhance_pointer_precision(False)
+            self.assertTrue(ok_off)
+            ok_on, _ = set_enhance_pointer_precision(True)
+            self.assertTrue(ok_on)
+            ok_rest, _ = restore_mouse_params([6, 10, 1])
+            self.assertTrue(ok_rest)
+            self.assertEqual(captured, [(0, 0, 0), (6, 10, 1), (6, 10, 1)])
+
 
 if __name__ == "__main__":
     unittest.main()
