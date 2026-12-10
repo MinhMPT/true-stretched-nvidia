@@ -448,6 +448,18 @@ class TrueStretchedApp(tk.Tk):
         tk.Label(preset_hdr, text="Preset True Stretched", font=FONT_BODY, fg=TEXT_MUTED, bg=BG_SURFACE).pack(side="left")
         tk.Button(
             preset_hdr,
+            text="Cập nhật từ NVIDIA",
+            font=FONT_BODY,
+            fg=ACCENT_SAFE,
+            bg=BG_ELEVATED,
+            relief="flat",
+            padx=7,
+            pady=1,
+            cursor="hand2",
+            command=self._sync_nvidia_profiles,
+        ).pack(side="right", padx=(5, 0))
+        tk.Button(
+            preset_hdr,
             text="+ Lưu preset",
             font=FONT_BODY,
             fg=ACCENT_SAFE,
@@ -939,8 +951,16 @@ class TrueStretchedApp(tk.Tk):
         if not mon:
             return
 
+        nv_modes = (
+            self.orchestrator.nvidia.list_custom_displays(mon.device_name)
+            if mon.is_nvidia_gpu
+            else []
+        )
         self.presets = generate_stretched_presets(
-            mon.native_width, mon.native_height, self.prefs.custom_presets
+            mon.native_width,
+            mon.native_height,
+            self.prefs.custom_presets,
+            nvidia_modes=nv_modes,
         )
         self._preset_combo["values"] = [p.label for p in self.presets]
 
@@ -1047,6 +1067,30 @@ class TrueStretchedApp(tk.Tk):
             self._preset_combo["values"] = [p.label for p in self.presets]
             self._preset_combo.current(0)
         self.logger.success(f"Đã lưu preset tùy chỉnh {w}x{h}.")
+
+    def _sync_nvidia_profiles(self) -> None:
+        mon = self._selected_monitor()
+        if not mon:
+            self.logger.error("Chưa chọn màn hình để đồng bộ profile NVIDIA.")
+            return
+        if not mon.is_nvidia_gpu:
+            self.logger.warning(f"Màn hình {mon.friendly_name} không nối trực tiếp GPU NVIDIA.")
+            return
+        nv_modes = self.orchestrator.nvidia.list_custom_displays(mon.device_name)
+        self.presets = generate_stretched_presets(
+            mon.native_width,
+            mon.native_height,
+            self.prefs.custom_presets,
+            nvidia_modes=nv_modes,
+        )
+        self._preset_combo["values"] = [p.label for p in self.presets]
+        if nv_modes:
+            self._preset_combo.current(0)
+            self._on_preset_changed()
+            found_str = ", ".join(f"{m.width}x{m.height}@{m.refresh_hz}Hz" for m in nv_modes)
+            self.logger.success(f"Đã cập nhật {len(nv_modes)} profile từ NVIDIA: {found_str}")
+        else:
+            self.logger.info("Không tìm thấy Custom Resolution nào đã lưu trong NVIDIA Control Panel.")
 
     def _delete_custom_preset(self) -> None:
         idx = self._preset_combo.current()

@@ -18,15 +18,19 @@ from core.nvidia_api import NvidiaController, _compute_cvt_rb_timing
 class DisplayAndNvidiaTests(unittest.TestCase):
     def test_presets_1080p_and_custom(self) -> None:
         custom = [{"name": "My Stretch", "width": 1560, "height": 1080}]
-        presets = generate_stretched_presets(1920, 1080, custom_presets=custom)
-        self.assertTrue(presets[0].is_custom)
-        self.assertEqual((presets[0].width, presets[0].height), (1560, 1080))
+        nv_modes = [DisplayMode(1440, 992, 240)]
+        presets = generate_stretched_presets(1920, 1080, custom_presets=custom, nvidia_modes=nv_modes)
+        self.assertTrue(presets[0].is_nvidia_saved)
+        self.assertEqual((presets[0].width, presets[0].height), (1440, 992))
+        self.assertIn("[NVIDIA]", presets[0].label)
+        self.assertTrue(presets[1].is_custom)
+        self.assertEqual((presets[1].width, presets[1].height), (1560, 1080))
         resolutions = {(p.width, p.height) for p in presets}
         self.assertIn((1440, 1080), resolutions)
         self.assertIn((1352, 1080), resolutions)
         self.assertIn((1280, 960), resolutions)
         for p in presets:
-            if not p.is_custom:
+            if not p.is_custom and not p.is_nvidia_saved:
                 self.assertEqual(p.width % 8, 0)
                 self.assertLess(p.width, 1920)
 

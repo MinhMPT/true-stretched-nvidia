@@ -379,10 +379,11 @@ def generate_stretched_presets(
     native_w: int,
     native_h: int,
     custom_presets: Optional[List[Dict]] = None,
+    nvidia_modes: Optional[List[DisplayMode]] = None,
 ) -> List[StretchPreset]:
     """
     Calculate mathematically sound True Stretched presets based on native height,
-    plus any user-saved custom presets.
+    plus NVIDIA-saved custom resolutions and user-saved custom presets.
     Rounding width to a multiple of 8 ensures clean GPU timing compatibility.
     """
     presets: List[StretchPreset] = []
@@ -391,7 +392,23 @@ def generate_stretched_presets(
     def _round8(val: float) -> int:
         return max(640, int(round(val / 8.0) * 8))
 
-    # User custom presets first
+    # NVIDIA-saved custom resolutions first
+    for nm in nvidia_modes or []:
+        if nm.width >= 640 and nm.height >= 480 and (nm.width, nm.height) not in seen:
+            if nm.width < native_w or nm.height < native_h:
+                presets.append(
+                    StretchPreset(
+                        name=f"NVIDIA {nm.width}x{nm.height}",
+                        width=nm.width,
+                        height=nm.height,
+                        aspect_label=f"{nm.width}:{nm.height}",
+                        note=f"Profile từ NVIDIA ({nm.refresh_hz}Hz)",
+                        is_nvidia_saved=True,
+                    )
+                )
+                seen.add((nm.width, nm.height))
+
+    # User custom presets next
     for item in custom_presets or []:
         try:
             cw = int(item["width"])

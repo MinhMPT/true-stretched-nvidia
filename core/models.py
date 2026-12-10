@@ -52,9 +52,12 @@ class StretchPreset:
     aspect_label: str
     note: str = ""
     is_custom: bool = False
+    is_nvidia_saved: bool = False
 
     @property
     def label(self) -> str:
+        if self.is_nvidia_saved:
+            return f"{self.width}x{self.height} ({self.aspect_label}) [NVIDIA]"
         tag = " [Tùy chỉnh]" if self.is_custom else ""
         return f"{self.width}x{self.height} ({self.aspect_label}){tag}"
 

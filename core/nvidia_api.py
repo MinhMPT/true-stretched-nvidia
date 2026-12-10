@@ -6,16 +6,19 @@ import time
 from typing import Optional, Tuple
 
 from core.display_win32 import change_display_resolution, has_display_mode
+from core.models import DisplayMode
 
 # NVAPI QueryInterface IDs
 NVAPI_INITIALIZE = 0x0150E828
 NVAPI_UNLOAD = 0xD22BDD7E
 NVAPI_DISP_GET_DISPLAY_ID_BY_NAME = 0xAE457190
 NVAPI_DISP_GET_TIMING = 0x175167E9
+NVAPI_DISP_ENUM_CUSTOM_DISPLAY = 0xA2072D59
 NVAPI_DISP_TRY_CUSTOM_DISPLAY = 0x1E9D8A31
 NVAPI_DISP_SAVE_CUSTOM_DISPLAY = 0x49882876
 NVAPI_DISP_REVERT_CUSTOM_DISPLAY_TRIAL = 0x854BA405
 
+NV_FORMAT_A8R8G8B8 = 21
 NV_TIMING_OVERRIDE_AUTO = 1
 NV_TIMING_OVERRIDE_CVT_RB = 6
 
@@ -237,6 +240,37 @@ class NvidiaController:
             return out
         return None
 
+    def list_custom_displays(self, device_name: str) -> list[DisplayMode]:
+        """Enumerate custom resolutions saved in NVIDIA Control Panel for device_name."""
+        modes: list[DisplayMode] = []
+        disp_id = self.get_display_id(device_name)
+        if disp_id is None:
+            return modes
+        enum_fn = self._get_func(
+            NVAPI_DISP_ENUM_CUSTOM_DISPLAY,
+            ctypes.c_int,
+            [ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(NV_CUSTOM_DISPLAY)],
+        )
+        if not enum_fn:
+            return modes
+        for idx in range(64):
+            cd = NV_CUSTOM_DISPLAY()
+            cd.version = _make_version(NV_CUSTOM_DISPLAY, 1)
+            rc = enum_fn(disp_id, idx, ctypes.byref(cd))
+            if rc != NVAPI_OK:
+                break
+            hz = int(cd.timing.etc.rr or round((cd.timing.etc.rrx1k or 0) / 1000.0) or 60)
+            if cd.width > 0 and cd.height > 0:
+                modes.append(
+                    DisplayMode(
+                        width=int(cd.width),
+                        height=int(cd.height),
+                        refresh_hz=hz,
+                        bits_per_pixel=int(cd.depth or 32),
+                    )
+                )
+        return modes
+
     def _revert_custom_display_trial(self, disp_id: int) -> bool:
         revert_fn = self._get_func(
             NVAPI_DISP_REVERT_CUSTOM_DISPLAY_TRIAL,
@@ -316,14 +350,17 @@ class NvidiaController:
         last_errors: list[str] = []
 
         for timing_label, timing_obj in candidate_timings:
-            for depth_val in (0, 32):
+            for depth_val, fmt_val, src_part in (
+                (32, NV_FORMAT_A8R8G8B8, (0.0, 0.0, 0.0, 0.0)),
+                (0, 0, (0.0, 0.0, 1.0, 1.0)),
+            ):
                 custom = NV_CUSTOM_DISPLAY()
                 custom.version = _make_version(NV_CUSTOM_DISPLAY, 1)
                 custom.width = width
                 custom.height = height
                 custom.depth = depth_val
-                custom.colorFormat = 0
-                custom.srcPartition[:] = [0.0, 0.0, 1.0, 1.0]
+                custom.colorFormat = fmt_val
+                custom.srcPartition[:] = src_part
                 custom.xRatio = 1.0
                 custom.yRatio = 1.0
                 custom.timing = timing_obj
