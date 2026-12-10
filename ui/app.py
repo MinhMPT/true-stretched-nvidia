@@ -522,6 +522,22 @@ class TrueStretchedApp(tk.Tk):
         action_row = tk.Frame(disp_in, bg=BG_SURFACE)
         action_row.pack(fill="x", pady=(2, 0))
 
+        self._create_nv_btn = tk.Button(
+            action_row,
+            text="Tạo profile NVIDIA",
+            font=FONT_BODY_BOLD,
+            fg=TEXT_PRIMARY,
+            bg=ACCENT_CRIMSON,
+            activebackground=ACCENT_CRIMSON_HOVER,
+            activeforeground=TEXT_PRIMARY,
+            relief="flat",
+            padx=10,
+            pady=4,
+            cursor="hand2",
+            command=self._create_nvidia_profile_now,
+        )
+        self._create_nv_btn.pack(side="left")
+
         tk.Button(
             action_row,
             text="Quét Max Hz",
@@ -533,7 +549,7 @@ class TrueStretchedApp(tk.Tk):
             pady=4,
             cursor="hand2",
             command=self._scan_and_apply_max_hz,
-        ).pack(side="left")
+        ).pack(side="left", padx=(8, 0))
 
         tk.Button(
             action_row,
@@ -1267,6 +1283,64 @@ class TrueStretchedApp(tk.Tk):
 
     def _handle_tk_exception(self, exc_type, exc_value, exc_tb) -> None:
         self.logger.exception("Lỗi giao diện (UI Exception)", exc_value)
+
+    def _create_nvidia_profile_now(self) -> None:
+        if self._busy:
+            self.logger.warning("Đang có tác vụ khác đang chạy, vui lòng chờ.")
+            return
+        mon = self._selected_monitor()
+        if not mon:
+            messagebox.showerror("Lỗi", "Chưa chọn màn hình mục tiêu.")
+            return
+        try:
+            tgt_w = int(self.var_custom_w.get())
+            tgt_h = int(self.var_custom_h.get())
+            tgt_hz = int(self.var_target_hz.get())
+        except (tk.TclError, ValueError):
+            messagebox.showerror("Lỗi", "Độ phân giải hoặc tần số quét không hợp lệ.")
+            return
+
+        if tgt_w < 640 or tgt_h < 480:
+            messagebox.showerror("Lỗi", "Độ phân giải tối thiểu là 640x480.")
+            return
+
+        if self.var_enforce_safe_hz.get() and tgt_hz > mon.max_safe_hz:
+            tgt_hz = mon.max_safe_hz
+            self.var_target_hz.set(tgt_hz)
+
+        if not mon.is_nvidia_gpu:
+            self.logger.warning(
+                f"Không thể tạo profile NVIDIA trên {mon.friendly_name} vì đang chạy qua {mon.adapter_name} (Optimus/iGPU)."
+            )
+            messagebox.showwarning(
+                "Không kết nối trực tiếp NVIDIA",
+                f"Màn hình {mon.friendly_name} đang nối qua {mon.adapter_name}.\n"
+                "Hãy chuyển MUX Switch sang NVIDIA GPU only trước khi tạo profile.",
+            )
+            return
+
+        self._busy = True
+        self._create_nv_btn.configure(state="disabled")
+        self._update_step_badge("nvidia_res", "running", "Đang tạo profile...")
+        self.logger.info(f"Đang tạo profile NVIDIA riêng lẻ: {tgt_w}x{tgt_h} @ {tgt_hz}Hz trên {mon.friendly_name}...")
+
+        def worker() -> None:
+            ok, msg = self.orchestrator.nvidia.ensure_custom_resolution(
+                mon.device_name, tgt_w, tgt_h, tgt_hz, mon.max_safe_hz
+            )
+            self.after(0, lambda: self._on_create_nv_finished(ok, msg, tgt_w, tgt_h, tgt_hz))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_create_nv_finished(self, ok: bool, msg: str, tgt_w: int, tgt_h: int, tgt_hz: int) -> None:
+        self._busy = False
+        self._create_nv_btn.configure(state="normal")
+        if ok:
+            self.logger.success(msg)
+            self._update_step_badge("nvidia_res", "done", f"{tgt_w}x{tgt_h}@{tgt_hz}Hz")
+        else:
+            self.logger.warning(msg)
+            self._update_step_badge("nvidia_res", "warning", "Thất bại")
 
     def _run_diagnostics(self) -> None:
         mon = self._selected_monitor()

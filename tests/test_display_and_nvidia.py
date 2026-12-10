@@ -126,6 +126,56 @@ class DisplayAndNvidiaTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIn("đã tồn tại", msg)
 
+    @patch("core.nvidia_api.change_display_resolution", return_value=(True, "OK"))
+    @patch("core.nvidia_api.has_display_mode", return_value=False)
+    def test_nvidia_save_fallback_to_global_and_revert_on_total_failure(self, _mock_has, _mock_res) -> None:
+        from core.nvidia_api import (
+            NVAPI_DISP_REVERT_CUSTOM_DISPLAY_TRIAL,
+            NVAPI_DISP_SAVE_CUSTOM_DISPLAY,
+            NVAPI_DISP_TRY_CUSTOM_DISPLAY,
+        )
+
+        ctrl = NvidiaController()
+        ctrl._initialized = True
+        try_fn = lambda *_a: 0
+        save_calls = []
+
+        def save_fallback(_arr, _cnt, out_only, mon_only):
+            save_calls.append((out_only, mon_only))
+            return 0 if (out_only, mon_only) == (0, 0) else -1
+
+        with (
+            patch.object(ctrl, "get_display_id", return_value=123),
+            patch.object(
+                ctrl,
+                "_get_func",
+                side_effect=lambda fid, *_a: try_fn if fid == NVAPI_DISP_TRY_CUSTOM_DISPLAY else save_fallback,
+            ),
+        ):
+            ok, _ = ctrl.ensure_custom_resolution(r"\\.\DISPLAY1", 1440, 1080, 144, max_safe_hz=144)
+            self.assertTrue(ok)
+            self.assertEqual(save_calls, [(1, 1), (0, 0)])
+
+        revert_called = []
+
+        def fake_get_func(fid, *_a):
+            if fid == NVAPI_DISP_TRY_CUSTOM_DISPLAY:
+                return try_fn
+            if fid == NVAPI_DISP_SAVE_CUSTOM_DISPLAY:
+                return lambda *_args: -1
+            if fid == NVAPI_DISP_REVERT_CUSTOM_DISPLAY_TRIAL:
+                return lambda *_args: (revert_called.append(True) or 0)
+            return None
+
+        with (
+            patch.object(ctrl, "get_display_id", return_value=123),
+            patch.object(ctrl, "_get_func", side_effect=fake_get_func),
+        ):
+            ok2, msg2 = ctrl.ensure_custom_resolution(r"\\.\DISPLAY1", 1440, 1080, 144, max_safe_hz=144)
+            self.assertFalse(ok2)
+            self.assertTrue(revert_called)
+            self.assertIn("Đã hủy trial mode", msg2)
+
     def test_enumerate_monitors_live_safe(self) -> None:
         monitors = enumerate_monitors()
         self.assertIsInstance(monitors, list)

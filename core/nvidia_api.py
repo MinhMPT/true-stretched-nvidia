@@ -13,6 +13,7 @@ NVAPI_UNLOAD = 0xD22BDD7E
 NVAPI_DISP_GET_DISPLAY_ID_BY_NAME = 0xAE457190
 NVAPI_DISP_TRY_CUSTOM_DISPLAY = 0x1E9D8A31
 NVAPI_DISP_SAVE_CUSTOM_DISPLAY = 0x49882876
+NVAPI_DISP_REVERT_CUSTOM_DISPLAY_TRIAL = 0x854BA405
 
 NVAPI_OK = 0
 
@@ -193,6 +194,20 @@ class NvidiaController:
             return int(disp_id.value)
         return None
 
+    def _revert_custom_display_trial(self, disp_id: int) -> bool:
+        revert_fn = self._get_func(
+            NVAPI_DISP_REVERT_CUSTOM_DISPLAY_TRIAL,
+            ctypes.c_int,
+            [ctypes.POINTER(ctypes.c_uint32), ctypes.c_uint32],
+        )
+        if not revert_fn:
+            return False
+        try:
+            disp_arr = (ctypes.c_uint32 * 1)(disp_id)
+            return revert_fn(disp_arr, 1) == NVAPI_OK
+        except Exception:
+            return False
+
     def ensure_custom_resolution(
         self,
         device_name: str,
@@ -266,11 +281,21 @@ class NvidiaController:
                 f"HTotal={t.HTotal}, VTotal={t.VTotal}, pclk={t.pclk / 100.0:.2f}MHz].",
             )
 
-        rc_save = save_fn(disp_arr, 1, 1, 0)
+        rc_save = -1
+        save_errors = []
+        for out_only, mon_only in ((1, 1), (0, 0), (1, 0)):
+            rc_save = save_fn(disp_arr, 1, out_only, mon_only)
+            if rc_save == NVAPI_OK:
+                break
+            save_errors.append(f"({out_only},{mon_only})={_nvapi_err(rc_save)}")
+
         if rc_save != NVAPI_OK:
+            reverted = self._revert_custom_display_trial(disp_id)
+            rev_note = "Đã hủy trial mode." if reverted else "Không hủy được trial mode."
             return (
                 False,
-                f"Đã thử thành công nhưng NvAPI_DISP_SaveCustomDisplay thất bại: {_nvapi_err(rc_save)}.",
+                f"Đã thử thành công nhưng NvAPI_DISP_SaveCustomDisplay thất bại [{'; '.join(save_errors)}]. "
+                f"{rev_note} (Kiểm tra DSR/Image Scaling hoặc tạo tay trong NVIDIA Control Panel).",
             )
 
         time.sleep(0.3)

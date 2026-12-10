@@ -199,6 +199,7 @@ class OrchestratorAndLauncherTests(unittest.TestCase):
                     app._save_custom_preset()
                     self.assertTrue(any(p.width == 1560 for p in app.presets))
                     app._update_step_badge("win_res", "done", "OK")
+                    self.assertTrue(hasattr(app, "_create_nv_btn"))
                     settings = app._collect_settings()
                     self.assertEqual(settings.confirm_timeout_seconds, 15)
                 finally:

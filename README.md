@@ -39,7 +39,7 @@ You assume full responsibility for any system changes made while using this appl
 * **Dynamic Aspect Presets & Safe Max Hz (Steps 1–2):**
   * Automatically computes `4:3`, `5:4`, `~16:11`, `16:10`, and classic competitive presets aligned to multiples of 8 for clean GPU timing (supports `1080p`, `1440p`, `4K`, and `16:10` laptop displays).
   * Combines WMI EDID data with `EnumDisplaySettingsExW` to detect the highest **non-overclocked** refresh rate (including `144Hz`, `240Hz`, and `360Hz+` DisplayID panels) and blocks overclocking.
-  * Creates custom resolutions via `nvapi64.dll` using **CVT-RB** timing and validates with `CDS_TEST`.
+  * Creates custom resolutions via `nvapi64.dll` using **CVT-RB** timing (with `(1,1)` / `(0,0)` / `(1,0)` save fallbacks, `RevertCustomDisplayTrial` cleanup on failure, and a dedicated **Create NVIDIA Profile** button in the UI) and validates with `CDS_TEST`.
 * **Full-Screen Scaling & Performer Switch (Step 3):** Forces Windows CCD `DISPLAYCONFIG_SCALING_STRETCHED` and `DMDFO_STRETCH` (eliminating side black bars) and lets you switch **Perform scaling on** between **GPU** and **Display** directly from the UI (with a one-click apply button).
 * **Exact Multi-Monitor Targeting (Step 4):** Maps the selected display to its exact `PnPDeviceID` so secondary monitors remain untouched.
 * **Multi-Account Valorant Management (Step 5):** Scans `%LOCALAPPDATA%\VALORANT\Saved\Config\`, sorts profiles by most recently played, displays region and last modified timestamp, supports custom account aliases, and optionally locks `GameUserSettings.ini` as `Read-only`.
