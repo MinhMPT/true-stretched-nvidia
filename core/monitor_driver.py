@@ -75,7 +75,11 @@ def disable_monitor_driver(pnp_device_id: str) -> Tuple[bool, str]:
         time.sleep(0.6)
         return True, f"Đã tắt driver màn hình qua PowerShell ({pnp_device_id})."
 
-    return False, f"Không thể tắt driver màn hình (cần quyền Admin). Chi tiết: {out or out_ps}"
+    return (
+        False,
+        f"Không thể tắt driver màn hình ({pnp_device_id}). "
+        f"[pnputil]: {out or 'no output'} | [PowerShell]: {out_ps or 'no output'}",
+    )
 
 
 def enable_monitor_driver(pnp_device_id: str) -> Tuple[bool, str]:
@@ -93,4 +97,8 @@ def enable_monitor_driver(pnp_device_id: str) -> Tuple[bool, str]:
         time.sleep(0.6)
         return True, f"Đã bật lại driver màn hình qua PowerShell ({pnp_device_id})."
 
-    return False, f"Không thể bật lại driver màn hình. Chi tiết: {out or out_ps}"
+    return (
+        False,
+        f"Không thể bật lại driver màn hình ({pnp_device_id}). "
+        f"[pnputil]: {out or 'no output'} | [PowerShell]: {out_ps or 'no output'}",
+    )

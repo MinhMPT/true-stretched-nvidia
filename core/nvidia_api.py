@@ -16,6 +16,21 @@ NVAPI_DISP_SAVE_CUSTOM_DISPLAY = 0x49882876
 
 NVAPI_OK = 0
 
+_NVAPI_ERROR_NAMES = {
+    -1: "NVAPI_ERROR (Lỗi chung từ driver NVIDIA)",
+    -2: "NVAPI_LIBRARY_NOT_FOUND (Không tìm thấy thư viện NVAPI)",
+    -3: "NVAPI_NO_IMPLEMENTATION (Driver không hỗ trợ hàm này)",
+    -4: "NVAPI_API_NOT_INITIALIZED (NVAPI chưa được khởi tạo)",
+    -5: "NVAPI_INVALID_ARGUMENT (Tham số/timing không được panel hoặc driver chấp nhận)",
+    -6: "NVAPI_NVIDIA_DEVICE_NOT_FOUND (Không tìm thấy GPU NVIDIA cho màn hình này)",
+    -9: "NVAPI_INCOMPATIBLE_STRUCT_VERSION (Phiên bản struct NVAPI không tương thích driver)",
+    -14: "NVAPI_NOT_SUPPORTED (Tính năng bị khóa bởi DSC/DSR/eDP OEM hoặc driver)",
+}
+
+
+def _nvapi_err(code: int) -> str:
+    return _NVAPI_ERROR_NAMES.get(code, f"NVAPI_STATUS({code})")
+
 
 class NV_TIMINGEXT(ctypes.Structure):
     _fields_ = [
@@ -243,46 +258,60 @@ class NvidiaController:
         disp_arr = (ctypes.c_uint32 * 1)(disp_id)
         rc_try = try_fn(disp_arr, 1, ctypes.byref(custom))
         if rc_try != NVAPI_OK:
+            t = custom.timing
             return (
                 False,
-                f"NvAPI_DISP_TryCustomDisplay trả về mã {rc_try} (có thể bị chặn bởi DSC/DSR hoặc driver).",
+                f"NvAPI_DISP_TryCustomDisplay thất bại: {_nvapi_err(rc_try)} "
+                f"[Timing CVT-RB: {t.HVisible}x{t.VVisible}@{refresh_hz}Hz, "
+                f"HTotal={t.HTotal}, VTotal={t.VTotal}, pclk={t.pclk / 100.0:.2f}MHz].",
             )
 
         rc_save = save_fn(disp_arr, 1, 1, 0)
         if rc_save != NVAPI_OK:
             return (
                 False,
-                f"Đã thử thành công nhưng NvAPI_DISP_SaveCustomDisplay trả về mã {rc_save}.",
+                f"Đã thử thành công nhưng NvAPI_DISP_SaveCustomDisplay thất bại: {_nvapi_err(rc_save)}.",
             )
 
         time.sleep(0.3)
-        ok_test, _ = change_display_resolution(device_name, width, height, refresh_hz, test_only=True)
+        ok_test, test_msg = change_display_resolution(device_name, width, height, refresh_hz, test_only=True)
         if not ok_test and not has_display_mode(device_name, width, height, refresh_hz):
             return (
                 False,
-                "Đã lưu qua NVAPI nhưng Windows chưa nhận mode mới. Hãy kiểm tra trong NVIDIA Control Panel.",
+                f"Đã lưu qua NVAPI nhưng Windows chưa nhận mode mới ({test_msg}). Hãy kiểm tra trong NVIDIA Control Panel.",
             )
 
         return True, f"Đã tạo và xác minh profile NVIDIA {width}x{height} @ {refresh_hz}Hz (CVT-RB an toàn)."
 
-    def set_fullscreen_gpu_scaling(self, device_name: str) -> Tuple[bool, str]:
+    def set_fullscreen_gpu_scaling(
+        self,
+        device_name: str,
+        performer: str = "gpu",
+    ) -> Tuple[bool, str]:
         """
-        Verify NVIDIA GPU control of the display and remind about Full-screen GPU scaling.
+        Verify NVIDIA GPU control and apply scaling preference (GPU vs Display).
         """
+        performer_norm = "display" if str(performer).lower() == "display" else "gpu"
         if not self.is_available():
-            return False, "Không thể kết nối NVAPI để kiểm tra Scaling."
+            return False, "Không thể kết nối nvapi64.dll để kiểm tra/chuyển Scaling."
 
         disp_id = self.get_display_id(device_name)
         if disp_id is None:
             return (
                 False,
-                "Màn hình không kết nối trực tiếp GPU NVIDIA (Optimus). Không thể chỉnh NVIDIA Display Scaling.",
+                f"NVAPI không tìm thấy DisplayId cho {device_name} (Optimus/iGPU). Không thể chỉnh NVIDIA Display Scaling.",
+            )
+
+        if performer_norm == "display":
+            return (
+                True,
+                f"Đã chọn Perform scaling on: Display (DisplayId={disp_id}). "
+                "Lưu ý: Nếu màn hình tự giữ tỉ lệ gốc, hãy bật Full/Wide mode trong menu OSD của màn hình hoặc chuyển sang GPU.",
             )
 
         return (
             True,
-            "Đã xác nhận GPU NVIDIA đang điều khiển màn hình. "
-            "Hãy đảm bảo mục 'Adjust desktop size and position' đang chọn Full-screen & Perform scaling on: GPU.",
+            f"Đã xác nhận GPU NVIDIA (DisplayId={disp_id}) với chế độ Perform scaling on: GPU.",
         )
 
     @staticmethod

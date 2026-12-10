@@ -64,6 +64,7 @@ class StepSettings:
     create_nvidia_profile: bool = True
     enforce_safe_max_hz: bool = True
     set_nvidia_fullscreen_scaling: bool = True
+    scaling_performer: str = "gpu"  # "gpu" or "display"
     disable_monitor_driver: bool = True
     configure_valorant_ini: bool = True
     set_windows_resolution: bool = True
@@ -115,6 +116,9 @@ class UserPreferences:
             create_nvidia_profile=bool(raw_steps.get("create_nvidia_profile", True)),
             enforce_safe_max_hz=bool(raw_steps.get("enforce_safe_max_hz", True)),
             set_nvidia_fullscreen_scaling=bool(raw_steps.get("set_nvidia_fullscreen_scaling", True)),
+            scaling_performer=str(raw_steps.get("scaling_performer", "gpu")).lower()
+            if str(raw_steps.get("scaling_performer", "gpu")).lower() in ("gpu", "display")
+            else "gpu",
             disable_monitor_driver=bool(raw_steps.get("disable_monitor_driver", True)),
             configure_valorant_ini=bool(raw_steps.get("configure_valorant_ini", True)),
             set_windows_resolution=bool(raw_steps.get("set_windows_resolution", True)),
@@ -156,6 +160,7 @@ class BackupState:
     original_width: int = 0
     original_height: int = 0
     original_hz: int = 0
+    original_scaling: int = 0
     driver_was_enabled: bool = True
     target_width: int = 0
     target_height: int = 0
@@ -178,6 +183,7 @@ class BackupState:
             original_width=int(data.get("original_width", 0)),
             original_height=int(data.get("original_height", 0)),
             original_hz=int(data.get("original_hz", 0)),
+            original_scaling=int(data.get("original_scaling", 0)),
             driver_was_enabled=bool(data.get("driver_was_enabled", True)),
             target_width=int(data.get("target_width", 0)),
             target_height=int(data.get("target_height", 0)),

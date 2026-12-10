@@ -7,7 +7,15 @@ from typing import Callable, List, Optional, Tuple
 
 from core.admin import is_admin
 from core.backup import clear_active_flag, load_backup, save_backup
-from core.display_win32 import change_display_resolution, get_current_mode, has_display_mode
+from core.display_win32 import (
+    DISPLAYCONFIG_SCALING_ASPECTRATIOPRESERVED,
+    DISPLAYCONFIG_SCALING_STRETCHED,
+    change_display_resolution,
+    get_current_mode,
+    get_display_scaling,
+    has_display_mode,
+    set_display_scaling,
+)
 from core.logger import AppLogger
 from core.models import BackupState, MonitorInfo, StepSettings
 from core.monitor_driver import (
@@ -156,6 +164,7 @@ class TrueStretchedOrchestrator:
             ini_backups = backup_valorant_inis(selected_paths) if settings.configure_valorant_ini else []
             drv_status = get_monitor_driver_status(monitor.pnp_device_id)
             was_enabled = drv_status.upper() != "ERROR"
+            orig_scaling = get_display_scaling(monitor.device_name)
 
             backup = BackupState(
                 is_active=True,
@@ -165,6 +174,7 @@ class TrueStretchedOrchestrator:
                 original_width=orig_w,
                 original_height=orig_h,
                 original_hz=orig_hz,
+                original_scaling=orig_scaling,
                 driver_was_enabled=was_enabled,
                 target_width=target_w,
                 target_height=target_h,
@@ -198,16 +208,33 @@ class TrueStretchedOrchestrator:
             else:
                 report("nvidia_res", "skipped", "Đã tắt")
 
-            # Step 3: NVIDIA Scaling Full-screen on GPU
+            # Step 3: Full-screen Scaling (GPU vs Display)
+            use_gpu_scaling = str(settings.scaling_performer).lower() != "display"
             if settings.set_nvidia_fullscreen_scaling:
-                report("nvidia_scale", "running", "Đang kiểm tra scaling...")
-                ok, msg = self.nvidia.set_fullscreen_gpu_scaling(monitor.device_name)
-                if ok:
-                    self.logger.info(f"[Bước 3] {msg}")
-                    report("nvidia_scale", "done", "Full-screen GPU")
+                report("nvidia_scale", "running", "Đang chỉnh Scaling...")
+                target_ccd = (
+                    DISPLAYCONFIG_SCALING_STRETCHED
+                    if use_gpu_scaling
+                    else DISPLAYCONFIG_SCALING_ASPECTRATIOPRESERVED
+                )
+                ok_ccd, msg_ccd = set_display_scaling(monitor.device_name, target_ccd)
+                ok_nv, msg_nv = self.nvidia.set_fullscreen_gpu_scaling(
+                    monitor.device_name, performer=settings.scaling_performer
+                )
+                if ok_ccd:
+                    self.logger.success(f"[Bước 3] {msg_ccd}")
+                    if ok_nv:
+                        self.logger.info(f"[Bước 3 - NVIDIA] {msg_nv}")
+                    else:
+                        self.logger.warning(f"[Bước 3 - NVIDIA] {msg_nv}")
+                    report(
+                        "nvidia_scale",
+                        "done",
+                        "Full-screen GPU" if use_gpu_scaling else "Display Scaling",
+                    )
                 else:
-                    self.logger.warning(f"[Bước 3] {msg}")
-                    report("nvidia_scale", "warning", "Kiểm tra thủ công")
+                    self.logger.warning(f"[Bước 3] {msg_ccd} | {msg_nv}")
+                    report("nvidia_scale", "warning", "Kiểm tra NVCP")
             else:
                 report("nvidia_scale", "skipped", "Đã tắt")
 
@@ -246,8 +273,20 @@ class TrueStretchedOrchestrator:
                         self._rollback_internal()
                         return False
 
-                ok, msg = change_display_resolution(monitor.device_name, target_w, target_h, target_hz)
+                ok, msg = change_display_resolution(
+                    monitor.device_name,
+                    target_w,
+                    target_h,
+                    target_hz,
+                    stretch_fullscreen=use_gpu_scaling,
+                )
                 if ok:
+                    if settings.set_nvidia_fullscreen_scaling and use_gpu_scaling:
+                        ok_sc, msg_sc = set_display_scaling(
+                            monitor.device_name, DISPLAYCONFIG_SCALING_STRETCHED
+                        )
+                        if not ok_sc:
+                            self.logger.warning(f"[Bước 6 - Scaling] {msg_sc}")
                     self.logger.success(f"[Bước 6] {msg}")
                     report("win_res", "done", f"{target_w}x{target_h}@{target_hz}Hz")
                 else:
@@ -271,7 +310,7 @@ class TrueStretchedOrchestrator:
                     self._rollback_internal()
                     return False
 
-                # Post-verify refresh rate (Windows sometimes drops to 60Hz after driver disable)
+                # Post-verify refresh rate & scaling (Windows sometimes resets Hz or scaling after driver disable)
                 if settings.set_windows_resolution:
                     after = get_current_mode(monitor.device_name)
                     if after and after.refresh_hz != target_hz:
@@ -279,17 +318,32 @@ class TrueStretchedOrchestrator:
                             f"Phát hiện Hz tụt về {after.refresh_hz}Hz sau khi tắt driver. Đang ép lại {target_hz}Hz..."
                         )
                         ok_hz, msg_hz = change_display_resolution(
-                            monitor.device_name, target_w, target_h, target_hz
+                            monitor.device_name, target_w, target_h, target_hz, stretch_fullscreen=True
                         )
                         if ok_hz:
                             self.logger.success(f"Đã ổn định lại tần số quét: {target_hz}Hz.")
                         else:
                             self.logger.warning(f"Không thể ép lại Hz: {msg_hz}")
+                    if settings.set_nvidia_fullscreen_scaling and use_gpu_scaling:
+                        cur_scale = get_display_scaling(monitor.device_name)
+                        if cur_scale != DISPLAYCONFIG_SCALING_STRETCHED:
+                            ok_sc, msg_sc = set_display_scaling(
+                                monitor.device_name, DISPLAYCONFIG_SCALING_STRETCHED
+                            )
+                            if ok_sc:
+                                self.logger.info("Đã ép lại Full-screen Stretched sau khi tắt driver màn hình.")
+                            else:
+                                self.logger.warning(f"Không thể ép lại Scaling sau khi tắt driver: {msg_sc}")
             else:
                 report("mon_driver", "skipped", "Đã tắt")
 
             self.logger.success("Hoàn tất kích hoạt True Stretched!")
             return True
+        except Exception as exc:
+            self.logger.exception("Lỗi không mong muốn trong quá trình kích hoạt True Stretched", exc)
+            report("backup", "error", "Lỗi ngoại lệ")
+            self._rollback_internal()
+            return False
         finally:
             self._lock.release()
 
@@ -341,6 +395,9 @@ class TrueStretchedOrchestrator:
             else:
                 self.logger.error(last_msg)
                 all_ok = False
+
+            if backup.original_scaling > 0:
+                set_display_scaling(backup.device_name, backup.original_scaling)
 
         # 3. Restore Valorant GameUserSettings.ini
         if backup.valorant_backups:

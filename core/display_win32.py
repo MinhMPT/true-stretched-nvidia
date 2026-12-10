@@ -25,6 +25,19 @@ DISP_CHANGE_RESTART = 1
 DM_PELSWIDTH = 0x00080000
 DM_PELSHEIGHT = 0x00100000
 DM_DISPLAYFREQUENCY = 0x00400000
+DM_DISPLAYFIXEDOUTPUT = 0x20000000
+DMDFO_DEFAULT = 0
+DMDFO_STRETCH = 1
+
+# Windows CCD (SetDisplayConfig) Constants
+QDC_ONLY_ACTIVE_PATHS = 0x00000002
+SDC_USE_SUPPLIED_DISPLAY_CONFIG = 0x00000020
+SDC_APPLY = 0x00000080
+SDC_SAVE_TO_DATABASE = 0x00000200
+SDC_ALLOW_CHANGES = 0x00000400
+DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME = 1
+DISPLAYCONFIG_SCALING_STRETCHED = 3
+DISPLAYCONFIG_SCALING_ASPECTRATIOPRESERVED = 4
 
 
 class DISPLAY_DEVICEW(ctypes.Structure):
@@ -443,29 +456,179 @@ def has_display_mode(device_name: str, width: int, height: int, refresh_hz: int)
     return False
 
 
+class _LUID(ctypes.Structure):
+    _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
+
+
+class _RATIONAL(ctypes.Structure):
+    _fields_ = [("Numerator", wintypes.UINT), ("Denominator", wintypes.UINT)]
+
+
+class _PATH_SOURCE_INFO(ctypes.Structure):
+    _fields_ = [
+        ("adapterId", _LUID),
+        ("id", wintypes.UINT),
+        ("modeInfoIdx", wintypes.UINT),
+        ("statusFlags", wintypes.UINT),
+    ]
+
+
+class _PATH_TARGET_INFO(ctypes.Structure):
+    _fields_ = [
+        ("adapterId", _LUID),
+        ("id", wintypes.UINT),
+        ("modeInfoIdx", wintypes.UINT),
+        ("outputTechnology", wintypes.UINT),
+        ("rotation", wintypes.UINT),
+        ("scaling", wintypes.UINT),
+        ("refreshRate", _RATIONAL),
+        ("scanLineOrdering", wintypes.UINT),
+        ("targetAvailable", wintypes.BOOL),
+        ("statusFlags", wintypes.UINT),
+    ]
+
+
+class _PATH_INFO(ctypes.Structure):
+    _fields_ = [
+        ("sourceInfo", _PATH_SOURCE_INFO),
+        ("targetInfo", _PATH_TARGET_INFO),
+        ("flags", wintypes.UINT),
+    ]
+
+
+class _MODE_INFO(ctypes.Structure):
+    _fields_ = [
+        ("infoType", wintypes.UINT),
+        ("id", wintypes.UINT),
+        ("adapterId", _LUID),
+        ("data", ctypes.c_ubyte * 48),
+    ]
+
+
+class _DEVICE_INFO_HEADER(ctypes.Structure):
+    _fields_ = [
+        ("type", wintypes.UINT),
+        ("size", wintypes.UINT),
+        ("adapterId", _LUID),
+        ("id", wintypes.UINT),
+    ]
+
+
+class _SOURCE_DEVICE_NAME(ctypes.Structure):
+    _fields_ = [
+        ("header", _DEVICE_INFO_HEADER),
+        ("viewGdiDeviceName", wintypes.WCHAR * 32),
+    ]
+
+
+def _get_source_gdi_name(adapter_id: _LUID, source_id: int) -> str:
+    info = _SOURCE_DEVICE_NAME()
+    info.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME
+    info.header.size = ctypes.sizeof(_SOURCE_DEVICE_NAME)
+    info.header.adapterId = adapter_id
+    info.header.id = source_id
+    if user32.DisplayConfigGetDeviceInfo(ctypes.byref(info)) == 0:
+        return info.viewGdiDeviceName
+    return ""
+
+
+def get_display_scaling(device_name: str) -> int:
+    """Query current Windows CCD scaling mode for device_name (3=Stretched, 4=Aspect)."""
+    try:
+        num_paths = wintypes.UINT()
+        num_modes = wintypes.UINT()
+        if user32.GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, ctypes.byref(num_paths), ctypes.byref(num_modes)) != 0:
+            return 0
+        paths = (_PATH_INFO * num_paths.value)()
+        modes = (_MODE_INFO * num_modes.value)()
+        if user32.QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ctypes.byref(num_paths), paths, ctypes.byref(num_modes), modes, None) != 0:
+            return 0
+        for i in range(num_paths.value):
+            gdi_name = _get_source_gdi_name(paths[i].sourceInfo.adapterId, paths[i].sourceInfo.id)
+            if not device_name or gdi_name.upper() == device_name.upper() or num_paths.value == 1:
+                return int(paths[i].targetInfo.scaling)
+    except Exception:
+        pass
+    return 0
+
+
+def set_display_scaling(device_name: str, scaling_mode: int = DISPLAYCONFIG_SCALING_STRETCHED) -> Tuple[bool, str]:
+    """
+    Set Windows CCD scaling mode for target display (3=Full-screen Stretched, 4=Aspect Ratio).
+    """
+    if scaling_mode <= 0:
+        return True, "Giữ nguyên chế độ scaling."
+    try:
+        num_paths = wintypes.UINT()
+        num_modes = wintypes.UINT()
+        if user32.GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, ctypes.byref(num_paths), ctypes.byref(num_modes)) != 0:
+            return False, "Không đọc được kích thước DisplayConfig."
+        paths = (_PATH_INFO * num_paths.value)()
+        modes = (_MODE_INFO * num_modes.value)()
+        if user32.QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ctypes.byref(num_paths), paths, ctypes.byref(num_modes), modes, None) != 0:
+            return False, "QueryDisplayConfig thất bại."
+
+        updated = False
+        for i in range(num_paths.value):
+            gdi_name = _get_source_gdi_name(paths[i].sourceInfo.adapterId, paths[i].sourceInfo.id)
+            if not device_name or gdi_name.upper() == device_name.upper() or num_paths.value == 1:
+                paths[i].targetInfo.scaling = int(scaling_mode)
+                updated = True
+
+        if not updated:
+            return False, f"Không tìm thấy đường dẫn DisplayConfig cho {device_name}."
+
+        flags = SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES | SDC_SAVE_TO_DATABASE
+        rc = user32.SetDisplayConfig(num_paths.value, paths, num_modes.value, modes, flags)
+        if rc == 0:
+            label = "Full-screen Stretched (không viền đen)" if scaling_mode == DISPLAYCONFIG_SCALING_STRETCHED else f"mode {scaling_mode}"
+            return True, f"Đã ép Windows/GPU Scaling sang {label}."
+        return False, f"SetDisplayConfig trả về mã lỗi {rc}."
+    except Exception as exc:
+        return False, f"Lỗi SetDisplayConfig ({type(exc).__name__}): {exc}"
+
+
+_DISP_CHANGE_REASONS = {
+    1: "DISP_CHANGE_RESTART (Windows yêu cầu khởi động lại)",
+    -1: "DISP_CHANGE_FAILED (Driver từ chối thay đổi chế độ hiển thị)",
+    -2: "DISP_CHANGE_BADMODE (Chế độ WxH@Hz chưa được tạo hoặc không được hỗ trợ)",
+    -3: "DISP_CHANGE_NOTUPDATED (Không thể ghi cấu hình vào Registry)",
+    -4: "DISP_CHANGE_BADFLAGS (Cờ Win32 không hợp lệ)",
+    -5: "DISP_CHANGE_BADPARAM (Tham số DEVMODEW không hợp lệ)",
+    -6: "DISP_CHANGE_BADDUALVIEW (Xung đột cấu hình đa màn hình DualView)",
+}
+
+
 def change_display_resolution(
     device_name: str,
     width: int,
     height: int,
     refresh_hz: int,
     test_only: bool = False,
+    stretch_fullscreen: bool = False,
 ) -> Tuple[bool, str]:
     """Apply (or test) a display resolution and refresh rate on the target display."""
     dm = DEVMODEW()
     dm.dmSize = ctypes.sizeof(DEVMODEW)
     if not user32.EnumDisplaySettingsExW(device_name, ENUM_CURRENT_SETTINGS, ctypes.byref(dm), 0):
-        return False, f"Không đọc được cấu hình hiện tại của {device_name}."
+        return False, f"EnumDisplaySettingsExW thất bại: không đọc được cấu hình hiện tại của {device_name}."
 
     dm.dmPelsWidth = int(width)
     dm.dmPelsHeight = int(height)
     dm.dmDisplayFrequency = int(refresh_hz)
     dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY
+    if stretch_fullscreen:
+        dm.dmDisplayFixedOutput = DMDFO_STRETCH
+        dm.dmFields |= DM_DISPLAYFIXEDOUTPUT
 
     flags = CDS_TEST if test_only else (CDS_UPDATEREGISTRY | CDS_GLOBAL)
     rc = user32.ChangeDisplaySettingsExW(device_name, ctypes.byref(dm), None, flags, None)
 
     if rc == DISP_CHANGE_SUCCESSFUL:
         return True, f"Đã {'kiểm tra' if test_only else 'áp dụng'} {width}x{height} @ {refresh_hz}Hz."
-    if rc == DISP_CHANGE_RESTART:
-        return False, "Windows yêu cầu khởi động lại để áp dụng chế độ này."
-    return False, f"ChangeDisplaySettingsExW thất bại (mã lỗi {rc}). Profile {width}x{height}@{refresh_hz}Hz có thể chưa được tạo trong NVIDIA."
+    reason = _DISP_CHANGE_REASONS.get(rc, f"Mã lỗi Win32 không xác định ({rc})")
+    return (
+        False,
+        f"ChangeDisplaySettingsExW thất bại trên {device_name} ({width}x{height}@{refresh_hz}Hz, "
+        f"stretch={stretch_fullscreen}): {reason}.",
+    )

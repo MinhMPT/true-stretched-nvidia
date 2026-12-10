@@ -49,6 +49,8 @@ class OrchestratorAndLauncherTests(unittest.TestCase):
                         patch("core.orchestrator.is_admin", return_value=True),
                         patch("core.orchestrator.is_valorant_running", return_value=False),
                         patch("core.orchestrator.get_monitor_driver_status", return_value="OK"),
+                        patch("core.orchestrator.get_display_scaling", side_effect=[4, 4]),
+                        patch("core.orchestrator.set_display_scaling", return_value=(True, "Stretched")) as mock_scale,
                         patch.object(orch.nvidia, "ensure_custom_resolution", return_value=(True, "Created")),
                         patch.object(orch.nvidia, "set_fullscreen_gpu_scaling", return_value=(True, "GPU Scaling")),
                         patch("core.orchestrator.change_display_resolution", return_value=(True, "Applied")) as mock_res,
@@ -71,12 +73,14 @@ class OrchestratorAndLauncherTests(unittest.TestCase):
                         )
                         self.assertTrue(ok)
                         self.assertEqual(mock_res.call_count, 3)
+                        self.assertGreaterEqual(mock_scale.call_count, 2)
                         self.assertIn(("mon_driver", "done"), steps_seen)
                         self.assertIn("FullscreenMode=2", ini_file.read_text())
 
                         with (
                             patch("core.orchestrator.enable_monitor_driver", return_value=(True, "Enabled")),
                             patch("core.orchestrator.time.sleep"),
+                            patch("core.orchestrator.set_display_scaling", return_value=(True, "Restored")) as mock_rest_scale,
                             patch(
                                 "core.orchestrator.change_display_resolution",
                                 side_effect=[(False, "Wait"), (True, "Restored")],
@@ -85,6 +89,7 @@ class OrchestratorAndLauncherTests(unittest.TestCase):
                             ok_rest = orch.restore()
                             self.assertTrue(ok_rest)
                             self.assertEqual(mock_restore_res.call_count, 2)
+                            mock_rest_scale.assert_called_with(mon.device_name, 4)
                             self.assertIn("FullscreenMode=0", ini_file.read_text())
                 finally:
                     logger.close()

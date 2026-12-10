@@ -94,7 +94,11 @@ class ValorantAndSettingsTests(unittest.TestCase):
                     target_height=960,
                     target_hz=240,
                     custom_presets=[{"name": "Custom", "width": 1560, "height": 1080}],
-                    steps=StepSettings(confirm_timeout_seconds=999, test_mode_before_apply=False),
+                    steps=StepSettings(
+                        confirm_timeout_seconds=999,
+                        test_mode_before_apply=False,
+                        scaling_performer="display",
+                    ),
                 )
                 path = save_preferences(prefs)
                 self.assertTrue(path.exists())
@@ -105,6 +109,7 @@ class ValorantAndSettingsTests(unittest.TestCase):
                 self.assertEqual(loaded.target_hz, 240)
                 self.assertEqual(loaded.steps.confirm_timeout_seconds, 60)  # Clamped
                 self.assertFalse(loaded.steps.test_mode_before_apply)
+                self.assertEqual(loaded.steps.scaling_performer, "display")
 
                 # Corrupt JSON resilience
                 path.write_text("{bad json", encoding="utf-8")
@@ -165,9 +170,15 @@ class ValorantAndSettingsTests(unittest.TestCase):
 
                     # Verify logging still works after clear_all_logs()
                     logger.info("After clear")
+                    try:
+                        raise RuntimeError("Simulated detail")
+                    except RuntimeError as exc:
+                        logger.exception("Captured failure", exc)
                     for h in logger._logger.handlers:
                         h.flush()
-                    self.assertTrue(any("After clear" in ln for ln in logger.read_all_logs()))
+                    after_lines = logger.read_all_logs()
+                    self.assertTrue(any("After clear" in ln for ln in after_lines))
+                    self.assertTrue(any("RuntimeError: Simulated detail" in ln for ln in after_lines))
                 finally:
                     logger.close()
 

@@ -191,6 +191,11 @@ class TrueStretchedApp(tk.Tk):
         self.var_test_mode = tk.BooleanVar(value=st.test_mode_before_apply)
         self.var_enforce_safe_hz = tk.BooleanVar(value=st.enforce_safe_max_hz)
         self.var_auto_max_hz = tk.BooleanVar(value=self.prefs.auto_max_safe_hz)
+        self.var_scaling_performer = tk.StringVar(
+            value="GPU (Full-screen Stretched)"
+            if st.scaling_performer != "display"
+            else "Display (Màn hình tự scale)"
+        )
         self.var_auto_watch = tk.BooleanVar(value=st.auto_watch_valorant)
         self.var_custom_val_dir = tk.StringVar(value=st.custom_valorant_config_dir)
 
@@ -209,6 +214,7 @@ class TrueStretchedApp(tk.Tk):
 
         self._configure_ttk_styles()
         self._build_ui()
+        self.report_callback_exception = self._handle_tk_exception
 
         # Global Panic Hotkey
         self._hotkey = GlobalPanicHotkey(
@@ -610,6 +616,37 @@ class TrueStretchedApp(tk.Tk):
 
         sep = tk.Frame(steps_in, bg=BORDER, height=1)
         sep.pack(fill="x", pady=6)
+
+        scale_row = tk.Frame(steps_in, bg=BG_SURFACE)
+        scale_row.pack(fill="x", pady=(0, 4))
+        tk.Label(
+            scale_row,
+            text="Perform scaling on:",
+            font=FONT_BODY,
+            fg=TEXT_MUTED,
+            bg=BG_SURFACE,
+        ).pack(side="left")
+        self._scaling_combo = ttk.Combobox(
+            scale_row,
+            textvariable=self.var_scaling_performer,
+            values=["GPU (Full-screen Stretched)", "Display (Màn hình tự scale)"],
+            state="readonly",
+            width=26,
+        )
+        self._scaling_combo.pack(side="left", padx=(8, 6))
+        self._scaling_combo.bind("<<ComboboxSelected>>", lambda _e: self._persist_preferences())
+        tk.Button(
+            scale_row,
+            text="Áp dụng ngay",
+            font=FONT_BODY,
+            fg=ACCENT_SAFE,
+            bg=BG_ELEVATED,
+            relief="flat",
+            padx=8,
+            pady=1,
+            cursor="hand2",
+            command=self._apply_scaling_now,
+        ).pack(side="left")
 
         tk.Checkbutton(
             steps_in,
@@ -1128,11 +1165,13 @@ class TrueStretchedApp(tk.Tk):
 
         prof = self._selected_valorant_profile_obj()
         selected_profiles = [prof.profile_id] if prof else []
+        performer = "display" if "Display" in self.var_scaling_performer.get() else "gpu"
 
         return StepSettings(
             create_nvidia_profile=self.var_step_nvidia_res.get(),
             enforce_safe_max_hz=self.var_enforce_safe_hz.get(),
             set_nvidia_fullscreen_scaling=self.var_step_nvidia_scale.get(),
+            scaling_performer=performer,
             disable_monitor_driver=self.var_step_mon_driver.get(),
             configure_valorant_ini=self.var_step_valorant_ini.get(),
             set_windows_resolution=self.var_step_win_res.get(),
@@ -1187,6 +1226,7 @@ class TrueStretchedApp(tk.Tk):
         self.var_test_mode.set(st.test_mode_before_apply)
         self.var_enforce_safe_hz.set(st.enforce_safe_max_hz)
         self.var_auto_max_hz.set(self.prefs.auto_max_safe_hz)
+        self.var_scaling_performer.set("GPU (Full-screen Stretched)")
         self.var_auto_watch.set(st.auto_watch_valorant)
         self.var_custom_val_dir.set("")
         self._watcher.stop()
@@ -1195,6 +1235,38 @@ class TrueStretchedApp(tk.Tk):
         self._refresh_valorant_profiles()
         self._persist_preferences()
         self.logger.info("Đã khôi phục cài đặt ứng dụng về mặc định.")
+
+    def _apply_scaling_now(self) -> None:
+        from core.display_win32 import (
+            DISPLAYCONFIG_SCALING_ASPECTRATIOPRESERVED,
+            DISPLAYCONFIG_SCALING_STRETCHED,
+            set_display_scaling,
+        )
+
+        mon = self._selected_monitor()
+        if not mon:
+            self.logger.error("Chưa chọn màn hình mục tiêu để đổi Scaling.")
+            return
+        performer = "display" if "Display" in self.var_scaling_performer.get() else "gpu"
+        target_ccd = (
+            DISPLAYCONFIG_SCALING_STRETCHED
+            if performer == "gpu"
+            else DISPLAYCONFIG_SCALING_ASPECTRATIOPRESERVED
+        )
+        ok_ccd, msg_ccd = set_display_scaling(mon.device_name, target_ccd)
+        ok_nv, msg_nv = self.orchestrator.nvidia.set_fullscreen_gpu_scaling(mon.device_name, performer=performer)
+        if ok_ccd:
+            self.logger.success(msg_ccd)
+        else:
+            self.logger.error(msg_ccd)
+        if ok_nv:
+            self.logger.info(msg_nv)
+        else:
+            self.logger.warning(msg_nv)
+        self._persist_preferences()
+
+    def _handle_tk_exception(self, exc_type, exc_value, exc_tb) -> None:
+        self.logger.exception("Lỗi giao diện (UI Exception)", exc_value)
 
     def _run_diagnostics(self) -> None:
         mon = self._selected_monitor()

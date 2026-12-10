@@ -4,6 +4,7 @@ import logging
 import os
 import queue
 import tempfile
+import traceback
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -144,6 +145,14 @@ class AppLogger:
     def error(self, message: str) -> None:
         self._logger.error(message)
         self._emit("ERROR", message)
+
+    def exception(self, message: str, exc: BaseException | None = None) -> None:
+        tb = traceback.format_exc() if exc is None else "".join(
+            traceback.format_exception(type(exc), exc, exc.__traceback__)
+        )
+        self._logger.error("%s\n%s", message, tb.strip())
+        short_exc = f"{type(exc).__name__}: {exc}" if exc is not None else "Xem chi tiết trong app.log"
+        self._emit("ERROR", f"{message} | Chi tiết: {short_exc}")
 
     def debug(self, message: str) -> None:
         self._logger.debug(message)
