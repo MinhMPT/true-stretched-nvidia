@@ -149,7 +149,11 @@ class DisplayAndNvidiaTests(unittest.TestCase):
             patch.object(
                 ctrl,
                 "_get_func",
-                side_effect=lambda fid, *_a: try_fn if fid == NVAPI_DISP_TRY_CUSTOM_DISPLAY else save_fallback,
+                side_effect=lambda fid, *_a: (
+                    try_fn
+                    if fid == NVAPI_DISP_TRY_CUSTOM_DISPLAY
+                    else (save_fallback if fid == NVAPI_DISP_SAVE_CUSTOM_DISPLAY else None)
+                ),
             ),
         ):
             ok, _ = ctrl.ensure_custom_resolution(r"\\.\DISPLAY1", 1440, 1080, 144, max_safe_hz=144)

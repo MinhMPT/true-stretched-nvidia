@@ -11,9 +11,13 @@ from core.display_win32 import change_display_resolution, has_display_mode
 NVAPI_INITIALIZE = 0x0150E828
 NVAPI_UNLOAD = 0xD22BDD7E
 NVAPI_DISP_GET_DISPLAY_ID_BY_NAME = 0xAE457190
+NVAPI_DISP_GET_TIMING = 0x175167E9
 NVAPI_DISP_TRY_CUSTOM_DISPLAY = 0x1E9D8A31
 NVAPI_DISP_SAVE_CUSTOM_DISPLAY = 0x49882876
 NVAPI_DISP_REVERT_CUSTOM_DISPLAY_TRIAL = 0x854BA405
+
+NV_TIMING_OVERRIDE_AUTO = 1
+NV_TIMING_OVERRIDE_CVT_RB = 6
 
 NVAPI_OK = 0
 
@@ -60,8 +64,20 @@ class NV_TIMING(ctypes.Structure):
         ("VTotal", ctypes.c_uint16),
         ("VSyncPol", ctypes.c_uint8),
         ("interlaced", ctypes.c_uint8),
+        ("_pad_pclk", ctypes.c_uint32),
         ("pclk", ctypes.c_uint32),  # in 10kHz units
         ("etc", NV_TIMINGEXT),
+    ]
+
+
+class NV_TIMING_INPUT(ctypes.Structure):
+    _fields_ = [
+        ("version", ctypes.c_uint32),
+        ("width", ctypes.c_uint32),
+        ("height", ctypes.c_uint32),
+        ("rr", ctypes.c_float),
+        ("flag", ctypes.c_ubyte * 12),
+        ("type", ctypes.c_uint32),
     ]
 
 
@@ -194,6 +210,29 @@ class NvidiaController:
             return int(disp_id.value)
         return None
 
+    def get_driver_timing(
+        self, disp_id: int, width: int, height: int, refresh_hz: int
+    ) -> Optional[NV_TIMING]:
+        """Query official driver-computed NV_TIMING via NvAPI_DISP_GetTiming."""
+        fn = self._get_func(
+            NVAPI_DISP_GET_TIMING,
+            ctypes.c_int,
+            [ctypes.c_uint32, ctypes.POINTER(NV_TIMING_INPUT), ctypes.POINTER(NV_TIMING)],
+        )
+        if not fn:
+            return None
+        for override_type in (NV_TIMING_OVERRIDE_CVT_RB, NV_TIMING_OVERRIDE_AUTO):
+            inp = NV_TIMING_INPUT()
+            inp.version = _make_version(NV_TIMING_INPUT, 1)
+            inp.width = width
+            inp.height = height
+            inp.rr = float(refresh_hz)
+            inp.type = override_type
+            out = NV_TIMING()
+            if fn(disp_id, ctypes.byref(inp), ctypes.byref(out)) == NVAPI_OK and out.pclk > 0:
+                return out
+        return None
+
     def _revert_custom_display_trial(self, disp_id: int) -> bool:
         revert_fn = self._get_func(
             NVAPI_DISP_REVERT_CUSTOM_DISPLAY_TRIAL,
@@ -267,7 +306,8 @@ class NvidiaController:
         custom.srcPartition[:] = [0.0, 0.0, 1.0, 1.0]
         custom.xRatio = 1.0
         custom.yRatio = 1.0
-        custom.timing = _compute_cvt_rb_timing(width, height, refresh_hz)
+        driver_timing = self.get_driver_timing(disp_id, width, height, refresh_hz)
+        custom.timing = driver_timing if driver_timing is not None else _compute_cvt_rb_timing(width, height, refresh_hz)
         custom.hwModeSetOnly = 0
 
         disp_arr = (ctypes.c_uint32 * 1)(disp_id)
